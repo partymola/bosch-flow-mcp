@@ -2,17 +2,34 @@
 
 All fixtures use fictional data - no real bike IDs, serial numbers,
 frame numbers, or personal information.
+
+The home directory and the package's paths are redirected before anything
+imports the package; `tests/isolation.py` says why it has to happen here. A
+suite that imports an installed copy, or another tree's source, stops at once
+rather than running.
 """
 
 import json
 import os
 import sys
 import urllib.request
+from pathlib import Path
 
 import pytest
 
-from bosch_flow_mcp import db
-from bosch_flow_mcp.config import path_exists
+from tests import isolation
+
+isolation.redirect_environment()
+
+import bosch_flow_mcp  # noqa: E402
+from bosch_flow_mcp import config, db  # noqa: E402
+from bosch_flow_mcp.config import path_exists  # noqa: E402
+
+_problem = isolation.checkout_problem(bosch_flow_mcp.__file__, Path(__file__).resolve().parents[1])
+if _problem:
+    # Raised while conftest is imported, so pytest exits with its usage-error
+    # status, 4, whatever status is asked for here.
+    pytest.exit(f"refusing to run: {_problem}")
 
 # Fictional test data - no real values
 FAKE_BIKE_ID = "00000000-0000-0000-0000-000000000001"
@@ -82,19 +99,35 @@ FAKE_V2_PROFILE = {
 
 
 @pytest.fixture(autouse=True)
+def tripwire(tmp_path_factory):
+    """Fail any test in which a call through a watched module leaves the temp dirs.
+
+    Its own MonkeyPatch rather than the `monkeypatch` fixture: requesting that
+    here sets it up before every module's autouse fixtures, so its teardown
+    would undo theirs and put their patched values back after them.
+    """
+    roots = [tmp_path_factory.getbasetemp(), isolation.SANDBOX]
+    wire = isolation.Tripwire(roots, pytest.fail)
+    with pytest.MonkeyPatch.context() as patcher:
+        patcher.setattr(config, "os", wire.module(os))
+        yield wire
+
+
+@pytest.fixture(autouse=True)
 def _isolate_credentials(tmp_path, monkeypatch):
     """Hermetic credentials: never read the developer's real token/config file.
 
     Points auth at non-existent paths so current_client_id() falls back to the
     default (one-bike-app) unless a test writes its own token via token_as(). This
     is both correctness (routing and refresh read the token file) and public-repo
-    data safety.
+    data safety. Each test gets a database of its own as well.
     """
     import bosch_flow_mcp.auth as auth_module
 
     monkeypatch.setattr(auth_module, "BOSCH_TOKENS_PATH", tmp_path / "_no_tokens.json")
     monkeypatch.setattr(auth_module, "BOSCH_CONFIG_PATH", tmp_path / "_no_config.json")
     monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(tmp_path / "_default.db"))
+    monkeypatch.setattr(db, "DB_PATH", tmp_path / "_default.db")
     # require_auth only checks the file EXISTS (never reads it); point it at a fictional
     # present file so no tool test silently depends on the real token file existing.
     present = tmp_path / "_auth_present.json"
