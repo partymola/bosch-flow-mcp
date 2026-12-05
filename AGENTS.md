@@ -9,7 +9,7 @@
 
 ## Data Safety Rules
 
-The `scripts/check-no-data.sh` pre-commit hook refuses `*.db` files with their journals and copies, `*.bak` and `*.backup` files, anything under the top-level `config/` except `.gitkeep` and paths ending in `.example` or containing `.example.`, any added, changed or renamed file over 100KB except the root `uv.lock`, and any path containing a newline. Install it per [CONTRIBUTING.md](CONTRIBUTING.md#install-the-pre-commit-hook); CI does not run it. **It matches paths and sizes and never reads contents**, so a secret in code passes, and so does a credential file outside `config/` or named like an example. None of the rules below is fully enforced by it; check them yourself:
+The `scripts/check-no-data.sh` pre-commit hook refuses `*.db` files with their journals and copies, `*.bak` and `*.backup` files, anything under the top-level `config/` except `.gitkeep` and paths ending in `.example` or containing `.example.`, any added, changed or renamed file over 100KB except the root `uv.lock`, and any path containing a newline. Install it per [CONTRIBUTING.md](CONTRIBUTING.md#install-the-pre-commit-hook). CI runs it too, in the `data-guard` job of `.github/workflows/ci.yml`, over each commit a pull request adds and over the whole history on every push to `main`, so a file a later commit removes still fails. A push checks the whole history so that a commit no run checked, such as one marked `[skip ci]`, is still caught, and so a refused file that ever lands on `main` fails every push until it is removed from history. The job runs after the push: on `main` it only reports what is already public, so the local hook is the only guard before publication. On a pull request it fails the check, which blocks a merge only if branch protection requires that check. It runs the branch's own copy of the script and the workflow, so a change to either is reviewed by hand. **The script matches paths and sizes and never reads contents**, so a secret in code passes, and so does a credential file outside `config/` or named like an example. None of the rules below is fully enforced by it; check them yourself:
 
 1. `config/bosch_tokens.json` and `bosch_flow.db` must stay gitignored - verify `git status` shows no token/db files
 2. Test fixtures (`tests/conftest.py`) use fictional UUIDs (`00000000-0000-0000-0000-000000000001`) and round numbers only - no real bike data ever enters tests
@@ -45,7 +45,7 @@ The `scripts/check-no-data.sh` pre-commit hook refuses `*.db` files with their j
 
 Nothing in the suite fails if these break, so check them by execution when they change.
 
-- **The pre-commit guard.** `scripts/check-no-data.sh` is not run by any test or by CI. To check a change to it, work in a throwaway clone: stage one probe per class it should refuse, plus one it should pass, using `git add -f` for gitignored paths, and compare the script's exit code with what you expect.
+- **The pre-commit guard.** `scripts/check-no-data.sh` is not run by any test. CI's `data-guard` job runs the branch's own copy, so a change that weakens the script is judged by the weakened copy. No test runs that job either. To check a change to the script, work in a throwaway clone: stage one probe per class it should refuse, plus one it should pass, using `git add -f` for gitignored paths, and compare the script's exit code with what you expect. To check a change to the job, run its `run:` block in throwaway repositories built for each case it must pass or fail.
 
 ## Test conventions
 
