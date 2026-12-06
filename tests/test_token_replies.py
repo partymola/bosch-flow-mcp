@@ -102,9 +102,8 @@ class TestABodyNestedTooDeeply:
         assert auth_module.current_client_id() == CLIENT_ID
         assert auth_module.token_is_euda() is False
 
-    def test_a_data_request_answered_with_one_does_not_stop_a_sync(self, tmp_path, monkeypatch):
+    def test_a_data_request_answered_with_one_does_not_stop_a_sync(self, monkeypatch):
         monkeypatch.setattr(api, "refresh_token", lambda: "tok")
-        monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(tmp_path / "test.db"))
         with patch("urllib.request.urlopen", lambda *a, **k: _answer(DEEP_BODY)):
             results = run_sync(["bikes", "service"])
         assert results["bikes"]["status"] == "error"

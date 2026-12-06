@@ -33,9 +33,10 @@ REQUIRES_EUDA_MSG = (
 )
 EUDA_EMPTY_MSG = (
     "The EU Data Act API returned no bikes. If your Bosch account is registered "
-    "outside the EU, the Data Act API shares no data for it - remove "
-    "config/bosch_config.json and run `bosch-flow-mcp auth` to use the standard "
-    "app sign-in, which works for any account."
+    "outside the EU, the Data Act API shares no data for it. Move bosch_config.json "
+    "out of the config folder that holds your sign-in (see Configuration in the README), "
+    "and keep it in case you need it again. Then run `bosch-flow-mcp auth` to use the "
+    "standard app sign-in, which works for any account."
 )
 # Fixed text, because sync_log keeps these and empty_data_note serves them
 # back to the model. An exception's own message names the request path, which
@@ -70,7 +71,7 @@ def _bikes_in(response) -> list | None:
     """The bikes a bike list answer holds, or None if it is not a bike list at all.
 
     A bike list none of whose entries can be read raises: as no bikes it would
-    read as the non-EU trap, whose remedy is deleting the config.
+    read as the non-EU trap, whose remedy is moving the config aside.
     """
     if isinstance(response, list):
         bikes = response
@@ -114,7 +115,7 @@ def _sync_bikes(conn, is_euda: bool) -> int:
     bikes = _bikes_in(response)
     if bikes is None:
         # api.get gives None for a 404 and {} for an empty body. On a euda token no
-        # bikes reads as the non-EU trap, whose remedy is deleting the config.
+        # bikes reads as the non-EU trap, whose remedy is moving the config aside.
         if is_euda:
             raise api.BoschAPIError("The bike list answer was not a bike list.")
         return 0

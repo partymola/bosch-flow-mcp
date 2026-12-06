@@ -49,7 +49,7 @@ def test_a_sync_reading_a_poisoned_row_still_runs(poison, tmp_path, monkeypatch)
     conn = db.get_db(path)
     _bikes_with_one_poisoned(conn, poison)
     conn.close()
-    monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(path))
+    monkeypatch.setattr(db, "DB_PATH", path)
     profile = {"batteries": [{"partNumber": "P", "serialNumber": "S"}]}
     with (
         patch.object(st.api, "get", return_value=profile),

@@ -31,7 +31,7 @@ MOBILE_TYPES = ["bikes", "batteries", "components"]
 def routed_db(tmp_path, monkeypatch):
     """Point run_sync's db at a temp file."""
     db_path = tmp_path / "routing.db"
-    monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(db_path))
+    monkeypatch.setattr(db, "DB_PATH", db_path)
     return db_path
 
 
@@ -185,7 +185,7 @@ def test_euda_empty_bikes_emits_signal_not_silent_zero(token_as, routed_db):
     assert results["bikes"]["status"] == "empty"
     assert results["bikes"]["code"] == "euda_empty"
     assert results["bikes"]["records"] == 0
-    assert "config/bosch_config.json" in results["bikes"]["message"]
+    assert "bosch_config.json" in results["bikes"]["message"]
 
 
 @pytest.mark.parametrize("dtype", ["batteries", "components"])

@@ -1,22 +1,27 @@
-"""Tests for config path resolution."""
+"""Tests for config path resolution.
+
+The module reads the environment at import time, so the path tests reload it
+under a controlled environment and put it back afterwards.
+"""
 
 import errno
+import importlib
+import os
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
+from bosch_flow_mcp import config
 from bosch_flow_mcp.config import (
     BES3_BIKE,
     BES3_BIKES,
     BES3_REGISTRATIONS,
     BOSCH_AUTH_URL,
     BOSCH_TOKEN_URL,
-    BOSCH_TOKENS_PATH,
     CLIENT_ID,
-    CONFIG_DIR,
     DATA_ACT_API_BASE,
-    DB_PATH,
     MOBILE_API_BASE,
     REDIRECT_URI,
     SCOPE,
@@ -65,33 +70,54 @@ class TestPathExists:
         assert exc_info.value.errno == errno.ELOOP
 
 
-def test_config_dir_is_inside_package():
-    """Config dir should be inside the package root, not ~/.config."""
-    assert not str(CONFIG_DIR).startswith(str(Path.home() / ".config")), (
-        "Config must live inside the tool directory, not ~/.config"
-    )
-    assert "bosch-flow-mcp" in str(CONFIG_DIR) or "config" in CONFIG_DIR.name
+_ENV_KEYS = ("BOSCH_FLOW_MCP_CONFIG_DIR", "BOSCH_FLOW_MCP_DB_PATH")
+
+# This repository, found from the test's own location rather than from config.
+# `conftest.py` stops the session unless the package is this checkout's source.
+_REPO = Path(__file__).resolve().parents[1]
 
 
-def test_db_path_inside_package():
-    assert "bosch-flow-mcp" in str(DB_PATH) or DB_PATH.parent == CONFIG_DIR.parent
+@pytest.fixture
+def reload_config():
+    """Reload config under a controlled environment, and back to the ambient one after."""
+
+    def _reload_with(env):
+        with patch.dict(os.environ, {}, clear=False):
+            for key in _ENV_KEYS:
+                os.environ.pop(key, None)
+            os.environ.update(env)
+            importlib.reload(config)
+        return config
+
+    yield _reload_with
+    importlib.reload(config)
 
 
-def test_tokens_path_inside_config_dir():
-    assert BOSCH_TOKENS_PATH.parent == CONFIG_DIR
+class TestDefaults:
+    def test_a_checkout_keeps_its_files_in_the_checkout(self, reload_config):
+        cfg = reload_config({})
+        assert not cfg.is_installed(cfg.__file__)
+        assert cfg.CONFIG_DIR == _REPO / "config"
+        assert cfg.DB_PATH == _REPO / "bosch_flow.db"
+
+    def test_credential_paths_derive_from_config_dir(self, reload_config):
+        cfg = reload_config({})
+        assert cfg.BOSCH_TOKENS_PATH == cfg.CONFIG_DIR / "bosch_tokens.json"
+        assert cfg.BOSCH_CONFIG_PATH == cfg.CONFIG_DIR / "bosch_config.json"
 
 
-def test_env_override_config_dir(tmp_path, monkeypatch):
-    monkeypatch.setenv("BOSCH_FLOW_MCP_CONFIG_DIR", str(tmp_path / "custom_config"))
-    # Re-import to pick up env var (use importlib to avoid cached module)
-    import importlib
+class TestEnvOverrides:
+    def test_config_dir_override_moves_credential_paths(self, reload_config):
+        cfg = reload_config({"BOSCH_FLOW_MCP_CONFIG_DIR": "/opt/bosch/cfg"})
+        assert cfg.CONFIG_DIR == Path("/opt/bosch/cfg")
+        assert cfg.BOSCH_TOKENS_PATH == Path("/opt/bosch/cfg/bosch_tokens.json")
+        assert cfg.BOSCH_CONFIG_PATH == Path("/opt/bosch/cfg/bosch_config.json")
+        assert cfg.DB_PATH == _REPO / "bosch_flow.db"
 
-    import bosch_flow_mcp.config as cfg_module
-
-    importlib.reload(cfg_module)
-    assert str(tmp_path / "custom_config") in str(cfg_module.CONFIG_DIR)
-    # Restore
-    importlib.reload(cfg_module)
+    def test_db_path_override_alone_leaves_config_default(self, reload_config):
+        cfg = reload_config({"BOSCH_FLOW_MCP_DB_PATH": "/var/data/bosch.sqlite"})
+        assert cfg.DB_PATH == Path("/var/data/bosch.sqlite")
+        assert cfg.CONFIG_DIR == _REPO / "config"
 
 
 def test_client_id_is_public():

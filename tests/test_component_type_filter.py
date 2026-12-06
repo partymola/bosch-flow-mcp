@@ -67,7 +67,7 @@ def db_file(populated_db, tmp_path, monkeypatch):
     conn.commit()
     conn.close()
     add_component(path, FAKE_BIKE_ID_2, OTHER_BIKES_TYPE, "SN654321")
-    monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(path))
+    monkeypatch.setattr(db_module, "DB_PATH", path)
     return path
 
 

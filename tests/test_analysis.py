@@ -40,7 +40,7 @@ def patch_db_path(populated_db, tmp_path, monkeypatch):
             )
     conn.commit()
     conn.close()
-    monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(db_file))
+    monkeypatch.setattr(db_module, "DB_PATH", db_file)
     yield
 
 
@@ -117,7 +117,7 @@ async def test_battery_trends_no_data(tmp_path, monkeypatch):
 
     db_file = tmp_path / "empty.db"
     db_module.get_db(db_file).close()
-    monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(db_file))
+    monkeypatch.setattr(db_module, "DB_PATH", db_file)
 
     from bosch_flow_mcp.tools.analysis_tools import bosch_battery_trends
 
@@ -154,7 +154,7 @@ async def test_an_empty_cache_says_why_the_last_sync_left_it_empty(tmp_path, mon
     conn = db.get_db(db_file)
     db.log_sync(conn, "batteries", "auth_error", 0, "Run: bosch-flow-mcp auth")
     conn.close()
-    monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(db_file))
+    monkeypatch.setattr(db, "DB_PATH", db_file)
 
     data = json.loads(await bosch_battery_trends(**dates))
     assert data["data_status"] == "auth_error"

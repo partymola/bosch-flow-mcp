@@ -94,13 +94,11 @@ def _mock_api_get(path, base=None, retries=3):
     return {}
 
 
-def test_run_sync_bikes(tmp_path):
+def test_run_sync_bikes(tmp_path, monkeypatch):
     """Syncing bikes fetches and stores bike data."""
-    import os
-
     import bosch_flow_mcp.db as db_module
 
-    os.environ["BOSCH_FLOW_MCP_DB_PATH"] = str(tmp_path / "test.db")
+    monkeypatch.setattr(db_module, "DB_PATH", tmp_path / "test.db")
 
     with patch("bosch_flow_mcp.tools.sync_tools.api.get", side_effect=_mock_api_get):
         results = run_sync(["bikes"])
@@ -115,11 +113,9 @@ def test_run_sync_bikes(tmp_path):
     assert bikes[0]["bike_id"] == FAKE_BIKE_ID
 
 
-def test_run_sync_batteries(tmp_path):
+def test_run_sync_batteries(tmp_path, monkeypatch):
     """Syncing batteries creates snapshots for each bike's battery."""
-    import os
-
-    os.environ["BOSCH_FLOW_MCP_DB_PATH"] = str(tmp_path / "test.db")
+    monkeypatch.setattr(sync_tools.db, "DB_PATH", tmp_path / "test.db")
 
     with patch("bosch_flow_mcp.tools.sync_tools.api.get", side_effect=_mock_api_get):
         results = run_sync(["bikes", "batteries"])
@@ -199,7 +195,7 @@ class TestAConfigDirectoryThatCannotBeSearchedStopsTheSync:
 
         db_path = tmp_path / "test.db"
         db_module.get_db(db_path).close()
-        monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(db_path))
+        monkeypatch.setattr(sync_tools.db, "DB_PATH", db_path)
         get_db = MagicMock(wraps=db_module.get_db)
 
         with (
@@ -221,7 +217,7 @@ def test_auto_sync_if_stale_skips_if_synced_today(tmp_path, monkeypatch):
     import bosch_flow_mcp.db as db_module
 
     db_path = tmp_path / "test.db"
-    monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(db_path))
+    monkeypatch.setattr(sync_tools.db, "DB_PATH", db_path)
     conn = db_module.get_db(db_path)
     db_module.log_sync(conn, "batteries", "ok", 0)
     conn.close()
@@ -234,7 +230,7 @@ def test_auto_sync_if_stale_skips_if_synced_today(tmp_path, monkeypatch):
 def test_auto_sync_if_stale_syncs_if_never_synced(tmp_path, monkeypatch):
     """auto_sync_if_stale calls run_sync if data type has never been synced."""
     db_path = tmp_path / "test.db"
-    monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(db_path))
+    monkeypatch.setattr(sync_tools.db, "DB_PATH", db_path)
 
     with patch("bosch_flow_mcp.tools.sync_tools.run_sync") as mock_run:
         mock_run.return_value = {"batteries": {"status": "ok", "records": 0}}
@@ -245,7 +241,7 @@ def test_auto_sync_if_stale_syncs_if_never_synced(tmp_path, monkeypatch):
 def test_auto_sync_if_stale_swallows_errors(tmp_path, monkeypatch):
     """auto_sync_if_stale does not propagate exceptions."""
     db_path = tmp_path / "test.db"
-    monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(db_path))
+    monkeypatch.setattr(sync_tools.db, "DB_PATH", db_path)
 
     with patch("bosch_flow_mcp.tools.sync_tools.run_sync", side_effect=RuntimeError("auth error")):
         auto_sync_if_stale("batteries")  # Should not raise
@@ -270,7 +266,7 @@ class TestAutoSyncKeepsItsFailuresToItself:
     def test_a_file_that_is_not_a_database_does_not_escape(self, tmp_path, monkeypatch):
         not_a_database = tmp_path / "not-a-database.db"
         not_a_database.write_bytes(b"not a database file " * 100)
-        monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(not_a_database))
+        monkeypatch.setattr(sync_tools.db, "DB_PATH", not_a_database)
         with patch.object(sync_tools, "run_sync") as mock_run:
             auto_sync_if_stale("batteries")
         mock_run.assert_not_called()
@@ -286,7 +282,7 @@ class TestAutoSyncKeepsItsFailuresToItself:
         )
         conn.commit()
         conn.close()
-        monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(db_path))
+        monkeypatch.setattr(sync_tools.db, "DB_PATH", db_path)
         with patch.object(sync_tools, "run_sync") as mock_run:
             auto_sync_if_stale("batteries")
         mock_run.assert_not_called()
@@ -328,7 +324,7 @@ class TestAutoSyncKeepsItsFailuresToItself:
         db_module.save_bike(conn, FAKE_BIKE_ID, {"name": "Cached"})
         conn.commit()
         conn.close()
-        monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(db_path))
+        monkeypatch.setattr(sync_tools.db, "DB_PATH", db_path)
 
         opens = [sqlite3.OperationalError("database is locked"), db_module.get_db(db_path)]
         with patch.object(db_module, "get_db", side_effect=opens):
@@ -341,7 +337,7 @@ def test_auto_sync_skips_after_unavailable_today(tmp_path, monkeypatch):
     import bosch_flow_mcp.db as db_module
 
     db_path = tmp_path / "test.db"
-    monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(db_path))
+    monkeypatch.setattr(sync_tools.db, "DB_PATH", db_path)
     conn = db_module.get_db(db_path)
     db_module.log_sync(conn, "service", "unavailable", 0, "needs euda")
     conn.close()
@@ -356,7 +352,7 @@ def test_auto_sync_retries_after_error_today(tmp_path, monkeypatch):
     import bosch_flow_mcp.db as db_module
 
     db_path = tmp_path / "test.db"
-    monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(db_path))
+    monkeypatch.setattr(sync_tools.db, "DB_PATH", db_path)
     conn = db_module.get_db(db_path)
     db_module.log_sync(conn, "batteries", "error", 0, "boom")
     conn.close()
@@ -367,17 +363,15 @@ def test_auto_sync_retries_after_error_today(tmp_path, monkeypatch):
         mock_run.assert_called_once_with(["batteries"])
 
 
-def test_an_auth_failure_is_recorded_in_the_sync_log(tmp_path):
+def test_an_auth_failure_is_recorded_in_the_sync_log(tmp_path, monkeypatch):
     """An auth failure must leave a row behind.
 
     A dead token will not clear itself, so it is the failure worth finding later.
     """
-    import os
-
     import bosch_flow_mcp.db as db_module
     from bosch_flow_mcp import api
 
-    os.environ["BOSCH_FLOW_MCP_DB_PATH"] = str(tmp_path / "test.db")
+    monkeypatch.setattr(db_module, "DB_PATH", tmp_path / "test.db")
 
     with patch(
         "bosch_flow_mcp.tools.sync_tools.api.get",
@@ -410,7 +404,7 @@ def test_a_response_body_never_reaches_the_sync_log_or_a_tool(tmp_path, monkeypa
     from bosch_flow_mcp import api
     from bosch_flow_mcp.helpers import empty_data_note
 
-    monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(tmp_path / "test.db"))
+    monkeypatch.setattr(sync_tools.db, "DB_PATH", tmp_path / "test.db")
     secret = '{"trace": "user=rider@example.invalid serial=FRAME999 token=eyJhbGciOi"}'
 
     def raising_get(*a, **k):
@@ -474,7 +468,7 @@ class TestNoRequestPathReachesTheSyncLogOrAModel:
         import bosch_flow_mcp.db as db_module
         from bosch_flow_mcp.helpers import empty_data_note
 
-        monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(tmp_path / "test.db"))
+        monkeypatch.setattr(sync_tools.db, "DB_PATH", tmp_path / "test.db")
         with (
             patch("bosch_flow_mcp.tools.sync_tools.api.get", side_effect=exc),
             patch("bosch_flow_mcp.tools.sync_tools.auth.token_is_euda", return_value=True),
@@ -528,7 +522,7 @@ class TestNoRequestPathReachesTheSyncLogOrAModel:
         from bosch_flow_mcp import api
         from bosch_flow_mcp.tools import sync_tools as st
 
-        monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(tmp_path / "test.db"))
+        monkeypatch.setattr(sync_tools.db, "DB_PATH", tmp_path / "test.db")
         attempted = []
 
         def failing_get(path, base=None, retries=3):
@@ -567,7 +561,7 @@ class TestASyncLogRowThatCannotBeWritten:
     def _sync(self, types, tmp_path, monkeypatch, is_euda=False, get=_mock_api_get):
         from bosch_flow_mcp.tools import sync_tools as st
 
-        monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(tmp_path / "test.db"))
+        monkeypatch.setattr(sync_tools.db, "DB_PATH", tmp_path / "test.db")
         with (
             patch.object(st.api, "get", side_effect=get),
             patch.object(st.auth, "token_is_euda", return_value=is_euda),
@@ -651,7 +645,7 @@ class TestASyncLogRowThatCannotBeWritten:
             db_module.save_bike(conn, bike_id, {"name": "Seeded"})
         conn.commit()
         conn.close()
-        monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(tmp_path / "test.db"))
+        monkeypatch.setattr(sync_tools.db, "DB_PATH", tmp_path / "test.db")
         if not row_written:
             monkeypatch.setattr(
                 st.db, "log_sync", MagicMock(side_effect=sqlite3.OperationalError("locked"))
@@ -759,7 +753,7 @@ class TestASyncLogRowThatCannotBeWritten:
         """The euda-empty check reads the database after the sync function returns."""
         from bosch_flow_mcp.tools import sync_tools as st
 
-        monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(tmp_path / "test.db"))
+        monkeypatch.setattr(sync_tools.db, "DB_PATH", tmp_path / "test.db")
         with (
             patch.object(st.api, "get", return_value={}),
             patch.object(st.auth, "token_is_euda", return_value=True),
@@ -780,7 +774,7 @@ class TestASyncLogRowThatCannotBeWritten:
     ):
         from bosch_flow_mcp.tools import sync_tools as st
 
-        monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(tmp_path / "test.db"))
+        monkeypatch.setattr(sync_tools.db, "DB_PATH", tmp_path / "test.db")
         with (
             patch.object(st.api, "get", return_value={}),
             patch.object(st.auth, "token_is_euda", return_value=True),
@@ -800,7 +794,7 @@ class TestASyncLogRowThatCannotBeWritten:
         from bosch_flow_mcp.tools import sync_tools as st
 
         def rows(types, name, is_euda, get):
-            monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(tmp_path / name))
+            monkeypatch.setattr(sync_tools.db, "DB_PATH", tmp_path / name)
             with (
                 patch.object(st.api, "get", side_effect=get),
                 patch.object(st.auth, "token_is_euda", return_value=is_euda),
@@ -860,7 +854,7 @@ class TestTheDispatchOrderSatisfiesItsDependencies:
                 }
             return _mock_api_get(path, base, retries)
 
-        monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(tmp_path / db_name))
+        monkeypatch.setattr(sync_tools.db, "DB_PATH", tmp_path / db_name)
         with (
             patch("bosch_flow_mcp.tools.sync_tools.api.get", side_effect=with_capacity),
             patch("bosch_flow_mcp.tools.sync_tools.auth.token_is_euda", return_value=True),

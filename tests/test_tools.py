@@ -71,7 +71,7 @@ def patch_db_path(populated_db, tmp_path, monkeypatch):
     conn.commit()
     conn.close()
 
-    monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(db_file))
+    monkeypatch.setattr(db_module, "DB_PATH", db_file)
     yield
 
 

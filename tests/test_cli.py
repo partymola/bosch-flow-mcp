@@ -119,9 +119,10 @@ class TestAFailedCommandEndsInOneLine:
         self.browser.assert_not_called()
 
     def test_a_permission_error_at_auth_prints_only_its_type(self, capsys, monkeypatch):
-        directory = MagicMock()
-        directory.mkdir.side_effect = PermissionError(13, "Permission denied", "/srv/install")
-        monkeypatch.setattr(auth, "CONFIG_DIR", directory)
+        def refuse(path):
+            raise PermissionError(13, "Permission denied", "/srv/install")
+
+        monkeypatch.setattr(auth, "make_private_dir", refuse)
         err = self._run("auth", capsys, monkeypatch)
         assert err == "Error: bosch-flow-mcp auth failed (PermissionError).\n"
 
@@ -192,12 +193,12 @@ class TestAFailedCommandEndsInOneLine:
     def test_a_file_that_is_not_a_database_stops_sync(self, tmp_path, capsys, monkeypatch):
         database = tmp_path / "not-a-database.db"
         database.write_bytes(b"not a database file " * 100)
-        monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(database))
+        monkeypatch.setattr(db, "DB_PATH", database)
         err = self._run("sync", capsys, monkeypatch)
         assert err == "Error: bosch-flow-mcp sync failed (file is not a database).\n"
 
     def test_a_database_that_cannot_be_opened_stops_sync(self, tmp_path, capsys, monkeypatch):
-        monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(tmp_path))
+        monkeypatch.setattr(db, "DB_PATH", tmp_path)
         err = self._run("sync", capsys, monkeypatch)
         assert err == "Error: bosch-flow-mcp sync failed (unable to open database file).\n"
 
@@ -210,7 +211,7 @@ class TestAFailedCommandEndsInOneLine:
     def test_a_database_folder_that_cannot_be_made_stops_sync(self, tmp_path, capsys, monkeypatch):
         blocker = tmp_path / "a-file"
         blocker.write_text("")
-        monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(blocker / "bosch_flow.db"))
+        monkeypatch.setattr(db, "DB_PATH", blocker / "bosch_flow.db")
         err = self._run("sync", capsys, monkeypatch)
         assert err == "Error: bosch-flow-mcp sync failed (FileExistsError).\n"
 

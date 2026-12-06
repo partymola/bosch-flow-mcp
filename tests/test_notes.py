@@ -14,7 +14,7 @@ from tests.conftest import FAKE_BIKE_ID
 def note_db(tmp_path, monkeypatch):
     """An empty DB (no rows) wired into the get-tools, ready for sync_log rows."""
     db_path = tmp_path / "notes.db"
-    monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(db_path))
+    monkeypatch.setattr(db, "DB_PATH", db_path)
     conn = db.get_db(db_path)
     yield conn
     conn.close()
@@ -86,7 +86,7 @@ async def test_service_records_no_note_when_ok(note_db):
 
 
 async def test_bikes_note_when_euda_empty(note_db):
-    db.log_sync(note_db, "bikes", "empty", 0, "remove config/bosch_config.json and re-auth")
+    db.log_sync(note_db, "bikes", "empty", 0, "remove bosch_config.json and re-auth")
     from bosch_flow_mcp.tools.bike_tools import bosch_get_bikes
 
     data = json.loads(await bosch_get_bikes())

@@ -23,7 +23,7 @@ from tests.test_routing import (
 @pytest.fixture
 def routed_db(tmp_path, monkeypatch):
     db_path = tmp_path / "shapes.db"
-    monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(db_path))
+    monkeypatch.setattr(db, "DB_PATH", db_path)
     return db_path
 
 

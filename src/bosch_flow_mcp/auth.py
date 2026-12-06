@@ -4,7 +4,7 @@ Two auth paths (auto-detected):
   - one-bike-app (default): the standard Bosch eBike Flow app's public client.
     Works for any account, including non-EU. Requires a DevTools URL paste due to
     the iOS deep-link redirect.
-  - EUDA (optional, EU only): if config/bosch_config.json has a client_id, uses it
+  - EUDA (optional, EU only): if bosch_config.json has a client_id, uses it
     with PKCE + a localhost:4200 callback. Register at
     portal.bosch-ebike.com/data-act/app to get your own euda-* client_id. This adds
     the Data-Act-only endpoints (service book, software-update history, capacity
@@ -42,6 +42,7 @@ from .config import (
     CONFIG_DIR,
     REDIRECT_URI,
     SCOPE,
+    make_private_dir,
     path_exists,
 )
 
@@ -138,7 +139,7 @@ def _save_json(path, data) -> None:
     leave a temp file, at 0600. Windows ignores the mode.
     """
     path = Path(os.path.realpath(path))
-    path.parent.mkdir(parents=True, exist_ok=True)
+    make_private_dir(path.parent)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(fd, "w") as handle:
@@ -513,11 +514,11 @@ def refresh_token() -> str:
 def setup_auth() -> None:
     """Interactive OAuth setup. Auto-detects EUDA vs one-bike-app.
 
-    If config/bosch_config.json has a client_id, uses EUDA flow with
+    If bosch_config.json has a client_id, uses EUDA flow with
     localhost:4200 callback (simple browser redirect). Otherwise falls back
     to one-bike-app with DevTools URL paste.
     """
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    make_private_dir(CONFIG_DIR)
 
     print(
         "\nUnofficial tool, not affiliated with or endorsed by Bosch. It signs in with "
@@ -737,7 +738,7 @@ def _exchange_code(client_id: str, code: str, verifier: str, redirect_uri: str) 
         print(f"Error: the tokens could not be saved ({type(e).__name__}).", file=sys.stderr)
         sys.exit(1)
 
-    print("\nAuth complete. Tokens saved to config/bosch_tokens.json")
+    print("\nAuth complete. Tokens saved.")
     if not refresh:
         print(NO_REFRESH_TOKEN_MSG)
     print("\nTry a sync:")

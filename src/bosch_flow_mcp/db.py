@@ -1,13 +1,12 @@
 """SQLite database schema and helpers for the Bosch Flow local cache."""
 
 import json
-import os
 import sqlite3
 from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .config import DB_PATH
+from .config import DB_PATH, make_private_dir
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS bikes (
@@ -112,13 +111,9 @@ CREATE TABLE IF NOT EXISTS sync_log (
 
 
 def get_db(db_path: Path | str | None = None) -> sqlite3.Connection:
-    """Open a database connection and ensure the schema exists."""
-    if db_path is not None:
-        path = Path(db_path)
-    else:
-        env_val = os.environ.get("BOSCH_FLOW_MCP_DB_PATH")
-        path = Path(env_val) if env_val else DB_PATH
-    path.parent.mkdir(parents=True, exist_ok=True)
+    """Open a database connection, creating the database and its directory if needed."""
+    path = Path(db_path) if db_path is not None else DB_PATH
+    make_private_dir(path.parent)
     conn = sqlite3.connect(str(path))
     conn.row_factory = sqlite3.Row
     try:

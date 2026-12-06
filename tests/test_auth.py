@@ -1261,7 +1261,6 @@ class TestTheRoutingHelpersNeverRaise:
         path = tmp_path / "bosch_tokens.json"
         path.write_text(json.dumps({"client_id": 123}))
         monkeypatch.setattr(auth_module, "BOSCH_TOKENS_PATH", path)
-        monkeypatch.setenv("BOSCH_FLOW_MCP_DB_PATH", str(tmp_path / "test.db"))
         assert run_sync(["not-a-type"])["not-a-type"]["code"] == "unknown_type"
 
     def test_a_config_client_that_is_not_text_stops_the_auth_command(self, tmp_path, monkeypatch):
