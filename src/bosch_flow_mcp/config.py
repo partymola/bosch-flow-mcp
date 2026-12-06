@@ -276,18 +276,31 @@ def stamp(info):
 
 
 def db_stamp(path):
-    """A database's stamp, with SQLite's file change counter, header bytes 24 to 27, in hex.
+    """A database's stamp, read through a descriptor opened for it and closed again.
 
-    SQLite raises the counter on every write it commits outside WAL mode, so a
-    write that leaves the size and the mtime as they were is still seen. Opened
-    without following a link and without blocking.
+    Opened without following a link and without blocking. Only where this
+    process holds no lock on the file: on POSIX, closing any descriptor on a
+    file drops every lock the process holds on it, SQLite's included. Under a
+    lock, the stamp is read with `stamp_through` from a descriptor opened
+    before the connection and closed after it.
     """
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     fd = os.open(path, flags | getattr(os, "O_BINARY", 0))
     try:
-        return (*stamp(os.fstat(fd)), os.read(fd, 28)[24:28].hex())
+        return stamp_through(fd)
     finally:
         os.close(fd)
+
+
+def stamp_through(fd):
+    """The stamp of the database open on `fd`, with SQLite's file change counter in hex.
+
+    The counter is header bytes 24 to 27, read after a seek, since Windows has
+    no `pread`. SQLite raises it on every write it commits outside WAL mode,
+    so a write that leaves the size and the mtime as they were is still seen.
+    """
+    os.lseek(fd, 24, os.SEEK_SET)
+    return (*stamp(os.fstat(fd)), os.read(fd, 4).hex())
 
 
 def _read_text(path):

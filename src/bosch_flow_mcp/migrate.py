@@ -776,6 +776,36 @@ def _opened(source, uid):
     return fd, info
 
 
+@contextlib.contextmanager
+def _held(path, follow=False):
+    """A descriptor on a database, opened before any connection to it and closed after.
+
+    On POSIX a lock belongs to the process, file by file, and closing any
+    descriptor on a file drops every lock the process holds on it, SQLite's
+    included. So a stamp read, or a chmod made, while a connection holds a
+    lock goes through one of these. Opened without blocking, and without
+    following a link unless `follow`, so a link swapped in for an old cache
+    is refused before SQLite opens the file it names.
+    """
+    fd = os.open(path, os.O_RDONLY | (0 if follow else _NOFOLLOW) | _NONBLOCK | _BINARY)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _stamp_held(fd, path):
+    """The stamp of the database open on `fd`, or None where `path` no longer names it.
+
+    The path is looked at with lstat, never an open, so a link or another file
+    swapped in since `fd` was opened reads as a change: an lstat of a link is
+    the link's own inode.
+    """
+    if _identity(os.lstat(path)) != _identity(os.fstat(fd)):
+        return None
+    return config.stamp_through(fd)
+
+
 def _copy(kind, source, destination, uid):
     """Copy `source` to `destination`.
 
@@ -822,16 +852,14 @@ def _copy(kind, source, destination, uid):
     return copied, placed, temp
 
 
-def _make_private(destination, uid):
-    """Make a cache merged into 0600, as a moved file is.
+def _make_private(fd, uid):
+    """Make a cache merged into 0600, as a moved file is, through `fd`, which `_merge` holds.
 
-    `get_db` created it with the umask's mode. Opened without blocking and
-    changed through the descriptor, only if it is a regular file this user
-    owns; a filesystem that refuses the chmod leaves it so.
+    `get_db` created it with the umask's mode. Changed only if it is a regular
+    file this user owns; a filesystem that refuses the chmod leaves it so.
     """
     if uid is None:
         return
-    fd = os.open(destination, os.O_RDONLY | _NONBLOCK | _BINARY)
     try:
         info = os.fstat(fd)
         if stat.S_ISREG(info.st_mode) and info.st_uid == uid:
@@ -839,8 +867,6 @@ def _make_private(destination, uid):
     except OSError as e:
         if e.errno not in _CHMOD_UNSUPPORTED:
             raise
-    finally:
-        os.close(fd)
 
 
 def _identity(info):
@@ -858,12 +884,9 @@ def _open_cache(destination):
     Its write lock is taken first, with BEGIN IMMEDIATE under the busy
     timeout: attaching the old cache before it fails to commit while anything
     reads the old file. `mode=rw`, so a cache removed meanwhile is not created
-    afresh. Anything but a regular file is refused before SQLite opens it,
-    since SQLite would wait on a pipe for a writer. A busy cache is an ordinary
-    failure, for the next start to try again.
+    afresh. A busy cache is an ordinary failure, for the next start to try
+    again.
     """
-    if not stat.S_ISREG(os.stat(destination).st_mode):
-        raise CacheUnreadable
     uri = f"file:{quote(os.fsencode(destination))}?mode=rw"
     target = sqlite3.connect(uri, uri=True, timeout=_BUSY_SECONDS, isolation_level=None)
     try:
@@ -893,40 +916,48 @@ def _merge(source, destination, uid):
     by its key, as `_MERGED` reads it, is not added, so the new cache's row
     stays. A table the old cache lacks is skipped; a column it has that the
     new cache lacks stops the merge, since that column's values would go
-    with the old file.
+    with the old file. Anything but a regular file at the destination is
+    refused before SQLite opens it, since SQLite would wait on a pipe for a
+    writer. The descriptors the stamp and the chmod go through are opened
+    before the connection and closed after it, so neither drops a lock it
+    holds.
     """
     fd, info = _opened(source, uid)
     os.close(fd)
     if _identity(os.stat(destination)) == _identity(info):
         raise MoveAbandoned
-    target = _open_cache(destination)
-    try:
-        old = f"file:{quote(os.fsencode(source))}?mode=rw"
-        _checked_old(target, "old", attach=old)
-        stamp = config.db_stamp(source)
-        if stamp[0] != info.st_ino:
-            raise MoveAbandoned
-        for table, same in _MERGED.items():
-            old_columns = _columns(target, "old", table)
-            new_columns = _columns(target, "main", table)
-            if set(old_columns) - set(new_columns):
+    if not stat.S_ISREG(os.stat(destination).st_mode):
+        raise CacheUnreadable
+    with _held(source) as old_fd, _held(destination, follow=True) as new_fd:
+        target = _open_cache(destination)
+        try:
+            old = f"file:{quote(os.fsencode(source))}?mode=rw"
+            _checked_old(target, "old", attach=old)
+            stamp = _stamp_held(old_fd, source)
+            if stamp is None or stamp[0] != info.st_ino:
                 raise MoveAbandoned
-            columns = [c for c in new_columns if c != "id" and c in old_columns]
-            if columns:
-                names = ", ".join(f'"{c}"' for c in columns)
-                picked = ", ".join(f'o."{c}"' for c in columns)
-                target.execute(
-                    f'INSERT INTO main."{table}" ({names}) SELECT {picked} FROM old."{table}" AS o '
-                    f'WHERE NOT EXISTS (SELECT 1 FROM main."{table}" AS m WHERE {same})'
-                )
-        _make_private(destination, uid)
-        target.execute("COMMIT")
-    except BaseException:
-        with contextlib.suppress(sqlite3.Error):
-            target.execute("ROLLBACK")
-        raise
-    finally:
-        target.close()
+            for table, same in _MERGED.items():
+                old_columns = _columns(target, "old", table)
+                new_columns = _columns(target, "main", table)
+                if set(old_columns) - set(new_columns):
+                    raise MoveAbandoned
+                columns = [c for c in new_columns if c != "id" and c in old_columns]
+                if columns:
+                    names = ", ".join(f'"{c}"' for c in columns)
+                    picked = ", ".join(f'o."{c}"' for c in columns)
+                    target.execute(
+                        f'INSERT INTO main."{table}" ({names}) SELECT {picked} '
+                        f'FROM old."{table}" AS o '
+                        f'WHERE NOT EXISTS (SELECT 1 FROM main."{table}" AS m WHERE {same})'
+                    )
+            _make_private(new_fd, uid)
+            target.execute("COMMIT")
+        except BaseException:
+            with contextlib.suppress(sqlite3.Error):
+                target.execute("ROLLBACK")
+            raise
+        finally:
+            target.close()
     return stamp
 
 
@@ -958,19 +989,21 @@ def _reading(source, inode):
     limit on a database another process has locked; SQLite rolls back a hot
     journal as it takes it, and the old cache must pass `quick_check`. SQLite
     opens the path, not the checked descriptor, so the inode is compared under
-    the lock: that catches a swap that lasts.
+    the lock: that catches a swap that lasts. The stamp's descriptor outlives
+    the connection, so the lock holds to the copy's end.
     """
-    uri = f"file:{quote(os.fsencode(source))}?mode=rw"
-    reader = sqlite3.connect(uri, uri=True, timeout=_BUSY_SECONDS, isolation_level=None)
-    try:
-        reader.execute("BEGIN")
-        _checked_old(reader, "main")
-        stamp = config.db_stamp(source)
-        if stamp[0] != inode:
-            raise MoveAbandoned
-        yield reader, stamp
-    finally:
-        reader.close()
+    with _held(source) as fd:
+        uri = f"file:{quote(os.fsencode(source))}?mode=rw"
+        reader = sqlite3.connect(uri, uri=True, timeout=_BUSY_SECONDS, isolation_level=None)
+        try:
+            reader.execute("BEGIN")
+            _checked_old(reader, "main")
+            stamp = _stamp_held(fd, source)
+            if stamp is None or stamp[0] != inode:
+                raise MoveAbandoned
+            yield reader, stamp
+        finally:
+            reader.close()
 
 
 def _backup(source, inode, temp):
@@ -1044,31 +1077,34 @@ def _retire_cache(source, destination, merged):
     is refused by SQLite once the path names another file, rather than lost.
     Otherwise the old file is kept, and the line says why and the way out; a
     later start merges it again if it changed. On Windows, where a link needs
-    a privilege, it is always kept, and that alone is not reported.
+    a privilege, it is always kept, and that alone is not reported. The
+    stamp's descriptor outlives the connection, so the lock holds until the
+    link is in place.
     """
     if not config._LINKS_OLD_CACHE:
         return False
     uri = f"file:{quote(os.fsencode(source))}?mode=rw"
-    try:
-        conn = sqlite3.connect(uri, uri=True, timeout=_BUSY_SECONDS, isolation_level=None)
-    except Exception as e:
-        _kept(source, f"it could not be opened ({type(e).__name__})")
-        return False
-    try:
-        conn.execute("BEGIN IMMEDIATE")
-        if config.db_stamp(source) != merged:
-            _kept(source, "it changed after it was merged")
+    with contextlib.ExitStack() as held:
+        try:
+            fd = held.enter_context(_held(source))
+            conn = sqlite3.connect(uri, uri=True, timeout=_BUSY_SECONDS, isolation_level=None)
+        except Exception as e:
+            _kept(source, f"it could not be opened ({type(e).__name__})")
             return False
-        _link_in_place(source, destination)
-        return True
-    except sqlite3.OperationalError:
-        _kept(source, "another process is writing to it")
-        return False
-    except Exception as e:
-        _kept(source, f"it could not be replaced by a link ({type(e).__name__})")
-        return False
-    finally:
-        conn.close()
+        held.callback(conn.close)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            if _stamp_held(fd, source) != merged:
+                _kept(source, "it changed after it was merged")
+                return False
+            _link_in_place(source, destination)
+            return True
+        except sqlite3.OperationalError:
+            _kept(source, "another process is writing to it")
+            return False
+        except Exception as e:
+            _kept(source, f"it could not be replaced by a link ({type(e).__name__})")
+            return False
 
 
 def _kept(source, reason):

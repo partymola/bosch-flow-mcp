@@ -103,6 +103,7 @@ READS = {
     "fsencode",
     "fstat",
     "getuid",
+    "lseek",
     "lstat",
     "read",
     "readlink",
