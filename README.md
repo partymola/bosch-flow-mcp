@@ -81,11 +81,13 @@ After login, the browser redirects to an iOS URI (`onebikeapp-ios://`) that desk
 can't open. Copy the full redirect URL from DevTools (right-click > Copy URL on the
 `oauth2redirect` entry) and paste it at the prompt.
 
-Tokens are saved to `config/bosch_tokens.json` and auto-refresh via `offline_access`.
+Tokens are saved to `bosch_tokens.json` in the config directory (see
+[Configuration](#configuration) for where) and auto-refresh via `offline_access`.
 
 **EU Data Act users:** if you have registered your own `euda` client and placed its ID in
-`config/bosch_config.json`, `auth` uses that instead - it opens the browser and completes
-automatically through a local `http://localhost:4200` callback, with no DevTools step.
+`bosch_config.json` in the config directory, `auth` uses that instead. It opens the browser
+and completes automatically through a local `http://localhost:4200` callback, with no
+DevTools step.
 
 ## Sync
 
@@ -157,14 +159,56 @@ project.
 
 ## Configuration
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `BOSCH_FLOW_MCP_DB_PATH` | `bosch_flow.db` in the package root | SQLite database path |
-| `BOSCH_FLOW_MCP_CONFIG_DIR` | `config/` in the package root | Directory for tokens and client config |
+| Variable | Default when installed | Default in a source checkout | Description |
+|----------|------------------------|------------------------------|-------------|
+| `BOSCH_FLOW_MCP_DB_PATH` | `~/.local/share/bosch-flow-mcp/bosch_flow.db` | `bosch_flow.db` in the checkout | SQLite database path |
+| `BOSCH_FLOW_MCP_CONFIG_DIR` | `~/.config/bosch-flow-mcp` | `config/` in the checkout | Directory for tokens and client config |
+
+An installed package (pip, pipx, `uv tool`, uvx) uses the same two paths on Linux, macOS and
+Windows. On Windows `~` is your user folder. A package installed with `pip install --target`
+or `--home` counts as a source checkout. `XDG_CONFIG_HOME` and `XDG_DATA_HOME` are not read.
+Set the two variables to keep the files anywhere else, as full paths. An empty
+`BOSCH_FLOW_MCP_CONFIG_DIR` means the working directory. An empty `BOSCH_FLOW_MCP_DB_PATH` is
+not a usable database path.
+
+`~/.config/bosch-flow-mcp` holds your tokens. If you use a `euda` client, it may hold that
+client's ID and secret too. Keep it out of dotfile repositories and cloud sync.
+
+Older releases kept these files inside the Python environment. If it still exists after
+upgrading, the first start of the server, `auth` or `sync` moves them. The sign-in and the
+cache each move on their own. Under uvx, the cache from each older version still in the uv cache
+is brought across. If something stops a move, the log says why and what to do.
+
+If a cache is already in the new folder, the old one is merged into it. The battery, charge,
+capacity, service and software-update history the new cache lacks is added. Bikes and
+components come back with the next sync. On Linux and macOS the old cache becomes a link to
+the new one. On Windows the old file stays, and a later start brings across anything added to
+it.
+
+A cache another Bosch account synced is not merged into yours. Neither is one that cannot be
+read. Each stays where it is, and a copy is kept in `~/.local/share/bosch-flow-mcp`. The log
+names the copy and how to read it. This covers the caches the first start finds: the
+install's own and, under uvx, the older versions'. A separate install started after that is
+not looked at, so it uses the sign-in and cache already there. To run two accounts from two
+installs, give each its own folders with the two variables before upgrading.
+
+Each path is checked at every start. A path falls back when the home folder cannot take it.
+On Linux and macOS it also falls back when its folder exists and you cannot write to it. That
+start keeps the path inside the Python environment instead, and the log says how to fix it.
+Making the folder your own and writable lets the next start move the files there. Setting the
+variables instead stops the move, so move the files yourself first. `BOSCH_FLOW_MCP_DB_PATH`
+names the database file, not a folder. Under uvx the fallback is the new version's environment
+in the uv cache, which a cache clean deletes.
+
+Where the filesystem can lock files, one start moves them at a time. Another start at the
+same moment, such as a second MCP client, leaves them to it.
+
+Uninstalling no longer removes the sign-in or the cache. To remove them, delete the two
+folders above.
 
 ## Data safety
 
-- OAuth tokens are created at `0600` on POSIX - Windows ignores the mode and governs access by inherited ACLs; the token files and `bosch_flow.db` are gitignored.
+- OAuth tokens are created at `0600` on POSIX, and a new folder holding them `0700`. Windows ignores the mode and governs access by inherited ACLs. In a source checkout the config directory is `config/`, and it and `bosch_flow.db` are gitignored.
 - A pre-commit hook (`scripts/check-no-data.sh`) blocks committing database files, files under `config/`, and large files. It does not read file contents. Install it after cloning:
 
   ```bash

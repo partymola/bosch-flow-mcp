@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+An installed server now keeps your sign-in and your cache in your home folder. A reinstall or a uvx upgrade no longer leaves them behind. If the previous install's files are still there when you upgrade, the first start brings them across. You stay signed in and keep your history.
+
+### Changed
+
+- **Before you upgrade:**
+  - Do you run two Bosch accounts from separate installs? Move each install's files to a folder of its own outside the install first. They are the `config` folder and `bosch_flow.db`, beside the install's `site-packages`, which a reinstall deletes. Then point that install's `BOSCH_FLOW_MCP_CONFIG_DIR` at the folder and `BOSCH_FLOW_MCP_DB_PATH` at the database file. Otherwise every install shows the bikes of whichever account starts first.
+  - Want the option of going back to an earlier release? Set those two variables to full paths first, not `~`.
+- **When you upgrade:**
+  - Quit every MCP client, then start them again, before you run `auth` or `sync` by hand. An earlier release still running can miss a sync while its cache moves. On Windows it keeps saving into the old cache until you restart it.
+  - **Your sign-in and cache come across by themselves:**
+    - The first start of the server, `auth` or `sync` moves them, if the previous install's files are still there.
+    - Under uvx, the cache from each earlier version still on disk comes across.
+    - If a cache is already in the new folder, it keeps its data and gains the old cache's history: battery, charge, capacity, service and software-update records. Bikes and components come back with the next sync.
+    - On Linux and macOS the old cache becomes a link to the new one. An earlier release still running then saves into the new cache. On Windows the old file stays, and a later start brings across anything added to it.
+    - If something stops the move, the log says why and what to do.
+  - **Caches that stay where they are:**
+    - A cache another Bosch account filled is not mixed into yours. Nor is a damaged one.
+    - Each stays where it is, and a copy is kept in `~/.local/share/bosch-flow-mcp`. The log names the copy, and says how to read another account's.
+- **Where your files live from now on:**
+  - Your sign-in is in `~/.config/bosch-flow-mcp`, and the cache in `~/.local/share/bosch-flow-mcp`. That holds on Linux, macOS and Windows. A source checkout keeps its files in the checkout, as before.
+  - If you cannot write to one of those folders, that start uses the old place. The log says how to fix it.
+  - On Linux and macOS, new folders for them are open to you alone.
+  - Keep `~/.config/bosch-flow-mcp` out of dotfile repositories and cloud sync. It holds your tokens, and your EU Data Act client's secret if you use one.
+  - Uninstalling no longer removes them. To remove them, delete the two folders.
+
 ### Packaging
 
 - The repository no longer carries a Dockerfile. No image was ever published from it. Install from PyPI (`pip install bosch-flow-mcp` / `uvx bosch-flow-mcp`).
