@@ -804,6 +804,7 @@ def test_a_cache_removed_after_planning_gets_the_whole_old_one(env, home, captur
     assert _retired(old["db"], home)
 
 
+@pytest.mark.skipif(not _POSIX, reason="Windows refuses to remove a file the merge holds open")
 def test_a_cache_removed_just_before_sqlite_opens_it_is_not_created_again(
     env, home, capture, monkeypatch
 ):

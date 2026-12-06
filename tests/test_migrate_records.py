@@ -153,6 +153,7 @@ def test_a_copy_set_aside_that_cannot_be_placed_leaves_no_temporary_file(env, ho
     assert [p.name for p in _new_files(home)["db"].parent.iterdir()] == [".move.lock"]
 
 
+@pytest.mark.skipif(not _POSIX, reason="Windows refuses to replace a file the merge holds open")
 def test_an_old_cache_replaced_before_the_merge_attaches_it_is_not_merged(
     env, home, tmp_path, monkeypatch, capture
 ):
