@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 
 import bosch_flow_mcp
-from bosch_flow_mcp import api, auth, config, db
+from bosch_flow_mcp import api, auth, config, db, migrate
 from tests import isolation
 
 _REPO = Path(__file__).resolve().parents[1]
@@ -241,6 +241,12 @@ def test_an_unclassified_call_fails_rather_than_passing_unwatched(tripwire):
         tripwire.module(shutil).rmtree
 
 
-def test_the_watched_modules_run_through_the_tripwire(tripwire):
-    watched = [config.os]
+def test_the_mover_and_the_directory_helper_run_through_the_tripwire(tripwire):
+    watched = [
+        migrate.os,
+        migrate.tempfile,
+        migrate.sqlite3,
+        migrate.shutil,
+        config.os,
+    ]
     assert all(getattr(module, "_tripwire", None) is tripwire for module in watched)

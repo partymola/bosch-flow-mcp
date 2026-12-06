@@ -20,13 +20,24 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 
+from . import migrate  # noqa: E402
 from .auth import TokenRefused, setup_auth  # noqa: E402
 from .mcp_instance import mcp  # noqa: E402
+
+
+def _move():
+    """Move a previous install's files. An interrupt ends in one line, as elsewhere here."""
+    try:
+        migrate.run()
+    except KeyboardInterrupt:
+        print("Interrupted.", file=sys.stderr)
+        sys.exit(130)
 
 
 def main() -> None:
     # No args: start MCP server
     if len(sys.argv) == 1:
+        _move()
         # Import tools to register @mcp.tool() decorators
         from .tools import (  # noqa: F401
             activity_tools,
@@ -65,6 +76,10 @@ def main() -> None:
     )
 
     args = parser.parse_args()
+
+    # Only the commands that open the sign-in or the cache move them.
+    if args.cmd in ("auth", "sync"):
+        _move()
 
     try:
         if args.cmd == "auth":

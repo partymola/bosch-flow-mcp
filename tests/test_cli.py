@@ -1,5 +1,6 @@
 """Tests for the CLI sync output (the new status/message reporting)."""
 
+import argparse
 import io
 import json
 import logging
@@ -260,6 +261,91 @@ def test_a_callback_connection_dropped_mid_request_prints_nothing(failure, capsy
 def test_a_bug_in_the_callback_handler_keeps_its_traceback(capsys):
     _callback_server_handling(KeyError("a bug"))
     assert "Traceback" in capsys.readouterr().err
+
+
+def _calls_in_order(argv, monkeypatch, parsed=None):
+    """Run main and return the names of the recorded calls, in order."""
+    order = MagicMock()
+    order.run_sync.return_value = {}
+    monkeypatch.setattr("sys.argv", ["bosch-flow-mcp", *argv])
+    monkeypatch.setattr(cli.migrate, "run", order.move)
+    monkeypatch.setattr(cli.mcp, "run", order.serve)
+    monkeypatch.setattr(cli, "setup_auth", order.setup_auth)
+    monkeypatch.setattr("bosch_flow_mcp.tools.sync_tools.run_sync", order.run_sync)
+    if parsed is not None:
+        monkeypatch.setattr(argparse.ArgumentParser, "parse_args", lambda self: parsed)
+    try:
+        cli.main()
+    except SystemExit:
+        pass
+    return [call[0] for call in order.mock_calls]
+
+
+@pytest.mark.parametrize(
+    "argv, then",
+    [([], "serve"), (["auth"], "setup_auth"), (["sync"], "run_sync")],
+    ids=["server", "auth", "sync"],
+)
+def test_the_move_runs_before_the_server_auth_and_sync(argv, then, monkeypatch):
+    assert _calls_in_order(argv, monkeypatch)[:2] == ["move", then]
+
+
+@pytest.mark.parametrize("argv", [["--version"], ["--help"], ["auth", "--help"]], ids=repr)
+def test_help_and_version_never_move_anything(argv, monkeypatch, capsys):
+    assert _calls_in_order(argv, monkeypatch) == []
+
+
+def test_arguments_naming_no_command_never_move_anything(monkeypatch, capsys):
+    """They print help and exit 1, which reads no file.
+
+    No arguments argparse accepts name no command today, so the parse is stood in for.
+    """
+    assert _calls_in_order(["unreached"], monkeypatch, argparse.Namespace(cmd=None)) == []
+    assert "usage:" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "argv, then",
+    [([], "serve"), (["auth"], "setup_auth"), (["sync"], "run_sync")],
+    ids=["server", "auth", "sync"],
+)
+def test_a_move_that_raises_does_not_stop_the_start(argv, then, monkeypatch, caplog):
+    order = MagicMock()
+    order.run_sync.return_value = {}
+    monkeypatch.setattr("sys.argv", ["bosch-flow-mcp", *argv])
+    monkeypatch.setattr(
+        cli.migrate.config, "pending_migration", MagicMock(side_effect=RuntimeError("x"))
+    )
+    monkeypatch.setattr(cli.mcp, "run", order.serve)
+    monkeypatch.setattr(cli, "setup_auth", order.setup_auth)
+    monkeypatch.setattr("bosch_flow_mcp.tools.sync_tools.run_sync", order.run_sync)
+    with caplog.at_level(logging.INFO, logger="bosch_flow_mcp.migrate"):
+        cli.main()
+    assert [call[0] for call in order.mock_calls] == [then]
+    assert [r.getMessage() for r in caplog.records] == [
+        "could not look for files from the previous install's location (RuntimeError)"
+    ]
+
+
+@pytest.mark.parametrize("argv", [[], ["auth"], ["sync"]], ids=["server", "auth", "sync"])
+def test_an_interrupt_during_the_move_ends_in_one_line(argv, monkeypatch, capsys):
+    """A traceback would name this install's absolute paths."""
+    started = MagicMock()
+    monkeypatch.setattr("sys.argv", ["bosch-flow-mcp", *argv])
+    monkeypatch.setattr(
+        cli.migrate.config, "pending_migration", MagicMock(side_effect=KeyboardInterrupt)
+    )
+    monkeypatch.setattr(cli.mcp, "run", started)
+    monkeypatch.setattr(cli, "setup_auth", started)
+    monkeypatch.setattr("bosch_flow_mcp.tools.sync_tools.run_sync", started)
+    try:
+        with pytest.raises(SystemExit) as exc:
+            cli.main()
+    except KeyboardInterrupt:
+        pytest.fail("the interrupt escaped main()")
+    assert exc.value.code == 130
+    assert capsys.readouterr().err == "Interrupted.\n"
+    started.assert_not_called()
 
 
 def test_a_type_that_fails_during_sync_prints_on_stdout_and_exits_0(capsys, monkeypatch):
