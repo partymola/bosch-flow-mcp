@@ -3,7 +3,7 @@
 import anyio
 
 from .. import db
-from ..helpers import empty_data_note, format_response, require_auth
+from ..helpers import data_note, format_response, require_auth
 from ..mcp_instance import mcp
 from .sync_tools import auto_sync_if_stale
 
@@ -22,7 +22,7 @@ async def bosch_get_bikes() -> str:
     conn = db.get_db()
     try:
         bikes = db.query_bikes(conn)
-        note = empty_data_note(conn, "bikes") if not bikes else {}
+        note = data_note(conn, bikes, "bikes")
     finally:
         conn.close()
 
@@ -48,9 +48,10 @@ async def bosch_get_bike(bike_id: str) -> str:
     conn = db.get_db()
     try:
         bike = db.query_bike(conn, bike_id)
+        note = data_note(conn, bike, "bikes")
     finally:
         conn.close()
 
     if not bike:
         return format_response({"error": f"Bike '{bike_id}' not found. Run bosch_sync first."})
-    return format_response(bike)
+    return format_response({**bike, **note})

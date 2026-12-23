@@ -39,7 +39,7 @@ EUDA_EMPTY_MSG = (
     "and keep it in case you need it again. Then run `bosch-flow-mcp auth` to use the "
     "standard app sign-in, which works for any account."
 )
-# Fixed text, because sync_log keeps these and empty_data_note serves them
+# Fixed text, because sync_log keeps these and data_note serves them
 # back to the model. An exception's own message names the request path, which
 # for capacity carries a part number and a battery serial.
 AUTH_FAILED_MSG = "Bosch rejected the stored credentials. Run: bosch-flow-mcp auth"
@@ -533,8 +533,8 @@ def run_sync(data_types: list[str]) -> dict:
             except api.BoschAPIError as e:
                 # Type only. These messages name the request path, which for
                 # capacity carries a part and a battery serial - and the row
-                # is read back by empty_data_note and served to the model on
-                # every later empty read.
+                # is read back by data_note and served to the model on every
+                # later read.
                 results[dtype] = _record_failure(
                     conn, dtype, "error", "error", f"{API_FAILED_MSG} ({type(e).__name__})"
                 )

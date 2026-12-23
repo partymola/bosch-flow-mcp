@@ -3,7 +3,7 @@
 import anyio
 
 from .. import db
-from ..helpers import empty_data_note, format_response, require_auth
+from ..helpers import data_note, format_response, require_auth
 from ..mcp_instance import mcp
 from .sync_tools import auto_sync_if_stale
 
@@ -53,7 +53,7 @@ async def bosch_get_components(
                 component_type = matched
 
         components = db.query_components(conn, bike_id, component_type)
-        note = empty_data_note(conn, "components", fallback_type="bikes") if not components else {}
+        note = data_note(conn, components, "components", fallback_type="bikes")
     finally:
         conn.close()
 

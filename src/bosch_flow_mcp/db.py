@@ -324,19 +324,27 @@ def get_last_sync_time(conn: sqlite3.Connection, data_type: str) -> datetime | N
 
 
 def last_sync_note(conn: sqlite3.Connection, data_type: str) -> tuple[str, str] | None:
-    """Return (status, note) of the latest sync_log row for a type if it is not 'ok'.
+    """Return (status, note) of the latest sync_log row for a type if it has one to tell.
 
-    Lets a get-tool explain WHY a result is empty (wrong client, euda non-EU, last
-    error) instead of returning a silent count:0. Returns None when the latest sync
-    was 'ok' (a genuinely empty result must not cry wolf) or there is no sync yet.
+    Lets a get-tool explain WHY a result is empty or old (wrong client, euda non-EU,
+    last error, a bike skipped) instead of saying nothing. Returns None when the latest
+    sync was 'ok' with no note (a genuinely empty result must not cry wolf) or there is
+    no sync yet.
     """
     row = conn.execute(
         "SELECT status, notes FROM sync_log WHERE data_type = ? ORDER BY id DESC LIMIT 1",
         (data_type,),
     ).fetchone()
-    if row and row["status"] != "ok":
+    if row and (row["status"] != "ok" or row["notes"]):
         return row["status"], row["notes"] or ""
     return None
+
+
+def last_good_sync(conn: sqlite3.Connection, data_type: str) -> str | None:
+    """Return the time of the most recent 'ok' sync for a data type."""
+    return conn.execute(
+        "SELECT MAX(synced_at) FROM sync_log WHERE data_type = ? AND status = 'ok'", (data_type,)
+    ).fetchone()[0]
 
 
 # ---------------------------------------------------------------------------

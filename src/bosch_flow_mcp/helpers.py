@@ -23,7 +23,8 @@ def empty_data_note(conn, data_type: str, fallback_type: str | None = None) -> d
     needs the EU Data Act client), euda-empty (a non-EU account the Data Act API
     shares nothing for), or errored. Surfacing that as data_status + note stops an
     empty result from reading to the model as "you have none" when it really means
-    "couldn't fetch with this sign-in". Returns {} when the last sync was 'ok'.
+    "couldn't fetch with this sign-in". Returns {} when the last sync was
+    'ok' and skipped no bike.
 
     fallback_type lets a downstream type (batteries/components) inherit the bikes
     diagnostic: if bikes came back euda-empty, everything derived from it is empty too.
@@ -35,6 +36,30 @@ def empty_data_note(conn, data_type: str, fallback_type: str | None = None) -> d
         return {}
     status, message = note
     return {"data_status": status, "note": message}
+
+
+def old_data_note(conn, data_type: str) -> dict:
+    """Say why a populated get-tool result may be old, or {} when the last sync got it all.
+
+    A type that is unavailable or empty with this sign-in stays silent, because no sync
+    of it failed.
+    """
+    note = db.last_sync_note(conn, data_type)
+    if note is None or note[0] not in ("ok", "error", "auth_error"):
+        return {}
+    status, message = note
+    result = {"data_status": status, "note": message}
+    # After an 'ok' sync that skipped a bike, its time would read as that bike's.
+    if status != "ok":
+        result["last_good_sync"] = db.last_good_sync(conn, data_type)
+    return result
+
+
+def data_note(conn, rows: list | dict | None, data_type: str, fallback_type=None) -> dict:
+    """What a get-tool adds to its answer about the last sync of what it read."""
+    if rows:
+        return old_data_note(conn, data_type)
+    return empty_data_note(conn, data_type, fallback_type)
 
 
 def format_response(result: Any) -> str:

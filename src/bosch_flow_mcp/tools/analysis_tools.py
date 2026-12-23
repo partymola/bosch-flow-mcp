@@ -7,7 +7,7 @@ from typing import Literal
 import anyio
 
 from .. import db
-from ..helpers import EARLIEST_DATE, empty_data_note, format_response, parse_date, require_auth
+from ..helpers import EARLIEST_DATE, data_note, format_response, parse_date, require_auth
 from ..mcp_instance import mcp
 from .sync_tools import auto_sync_if_stale
 
@@ -82,7 +82,7 @@ async def bosch_battery_trends(
         # reading before the range.
         held = db.query_batteries(conn, bike_id, EARLIEST_DATE, end_str)
         snapshots = [s for s in held if s["captured_at"] >= start_str]
-        note = empty_data_note(conn, "batteries", fallback_type="bikes") if not snapshots else {}
+        note = data_note(conn, snapshots, "batteries", fallback_type="bikes")
     finally:
         conn.close()
 
@@ -157,5 +157,6 @@ async def bosch_battery_trends(
             "bike_id": bike_id,
             "data_points": len(snapshots),
             "trends": trends,
+            **note,
         }
     )

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - When a client connects, the server now tells it which version it is.
+- The tools that answer from the cache now say when the last sync failed, why, and when one last worked. They kept returning the old data without a word, so a sign-in that had stopped working could go unnoticed. They tell you to run `bosch-flow-mcp auth` only when Bosch has refused your sign-in. They also name any bike the last sync had to skip.
 - A battery whose charging state Bosch does not report now shows it as unknown (`null`). It showed as not charging. Readings already saved stay as they are.
 - A live reading that times out, loses its connection or gets an answer that is not JSON now says so. It said `Unexpected error`, with nothing about the cause.
 - `bosch_get_batteries` given a start or an end date returns the history for those dates. It ignored them, and any mistake in them, and returned the latest reading unless `latest_only=False` was sent too.

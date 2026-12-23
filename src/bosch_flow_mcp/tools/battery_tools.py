@@ -8,7 +8,7 @@ import anyio
 
 from .. import api, db
 from ..config import MOBILE_STATE_OF_CHARGE
-from ..helpers import empty_data_note, format_response, parse_date, require_auth
+from ..helpers import data_note, format_response, parse_date, require_auth
 from ..mcp_instance import mcp
 from .sync_tools import auto_sync_if_stale
 
@@ -52,7 +52,7 @@ async def bosch_get_batteries(
             snapshots = db.query_battery_latest(conn, bike_id)
         else:
             snapshots = db.query_batteries(conn, bike_id, start.isoformat(), end.isoformat())
-        note = empty_data_note(conn, "batteries", fallback_type="bikes") if not snapshots else {}
+        note = data_note(conn, snapshots, "batteries", fallback_type="bikes")
     finally:
         conn.close()
 
@@ -146,7 +146,7 @@ async def bosch_get_capacity(
     conn = db.get_db()
     try:
         tests = db.query_capacity_tests(conn, part_number, serial_number)
-        note = empty_data_note(conn, "capacity") if not tests else {}
+        note = data_note(conn, tests, "capacity")
     finally:
         conn.close()
 
