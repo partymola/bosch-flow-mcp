@@ -78,7 +78,7 @@ def parse_date(
         "YYYY-MM-DD"  -> exact date
         "YYYY-MM"     -> first of month (start) or last of month (end)
         "30d"         -> 30 days ago from today
-        None          -> default_days before the end date or today, whichever is
+        None or ""    -> default_days before the end date or today, whichever is
                          earlier (start), or today (end)
 
     A start after the end is refused, because the empty answer reads as no data.
@@ -92,7 +92,7 @@ def parse_date(
     default_start = date.fromordinal(max(min(end_date, today).toordinal() - default_days, 1))
     start_date = _parse_single_date(start_str, default_start, today, is_end=False)
     if start_date > end_date:
-        end_name = f"end date {end_date}" if end_str is not None else f"today ({end_date})"
+        end_name = f"end date {end_date}" if end_str else f"today ({end_date})"
         raise InvalidDateError(
             f"Start date {start_date} is after {end_name}. Use a start on or before that date."
         )
@@ -100,7 +100,7 @@ def parse_date(
 
 
 def _parse_single_date(date_str: str | None, default: date, today: date, is_end: bool) -> date:
-    if date_str is None:
+    if not date_str:
         return default
 
     # The regexes match the shape; the stdlib rejects the value. A month of 13,

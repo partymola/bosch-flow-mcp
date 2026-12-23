@@ -124,6 +124,45 @@ async def test_bosch_get_batteries_history():
     assert data["count"] > 1  # Multiple snapshots over time
 
 
+@pytest.mark.parametrize("latest_only", [{}, {"latest_only": True}], ids=["default", "true"])
+@pytest.mark.parametrize(
+    "dates,days",
+    [
+        ({"start_date": "2026-03-20", "end_date": "2026-04-01"}, ["2026-03-22", "2026-04-01"]),
+        ({"end_date": "2026-03-10"}, ["2026-03-01", "2026-03-08"]),
+        ({"start_date": "2026-04-01"}, ["2026-04-01", "2026-04-07"]),
+    ],
+    ids=["both", "end-only", "start-only"],
+)
+async def test_a_battery_read_given_a_date_answers_with_that_history(dates, days, latest_only):
+    data = await _call_tool("bosch_get_batteries", **dates, **latest_only)
+    assert [b["captured_at"][:10] for b in data["batteries"]] == days
+
+
+async def test_a_battery_read_with_blank_dates_answers_with_the_latest():
+    data = await _call_tool("bosch_get_batteries", start_date="", end_date="")
+    assert [b["captured_at"][:10] for b in data["batteries"]] == ["2026-04-07"]
+
+
+async def test_a_blank_date_beside_a_date_is_no_date(fixed_today):
+    """In every tool that takes a range, as a client that fills in every argument sends it."""
+    for tool, args, key in RANGE_TOOLS:
+        for dates in ({"start_date": "2026-03"}, {"end_date": "2026-03"}):
+            blank = {"start_date": "", "end_date": ""} | dates
+            data = await _call_tool(tool, **args, **blank)
+            assert "error" not in data
+            assert data == await _call_tool(tool, **args, **dates)
+            assert data[key] or tool == "bosch_get_activities"
+
+
+@pytest.mark.parametrize("dates", [{"start_date": "rubbish"}, {"end_date": "rubbish"}], ids=repr)
+async def test_a_battery_read_refuses_a_bad_date_before_it_syncs(dates):
+    with patch("bosch_flow_mcp.tools.battery_tools.auto_sync_if_stale") as auto_sync:
+        data = await _call_tool("bosch_get_batteries", **dates)
+    assert data["error"].startswith("Invalid date 'rubbish'")
+    auto_sync.assert_not_called()
+
+
 async def test_a_months_battery_history_includes_its_last_day():
     from bosch_flow_mcp import db
     from bosch_flow_mcp.tools.battery_tools import bosch_get_batteries
@@ -303,12 +342,13 @@ async def _call_tool(tool, **args):
 
 RANGE_TOOLS = [
     ("bosch_get_batteries", {"latest_only": False}, "batteries"),
+    ("bosch_get_batteries", {}, "batteries"),
     ("bosch_battery_trends", {}, "trends"),
     ("bosch_get_service_records", {}, "service_records"),
     ("bosch_get_software_updates", {}, "software_updates"),
     ("bosch_get_activities", {}, "activities"),
 ]
-RANGE_TOOL_IDS = [tool for tool, _, _ in RANGE_TOOLS]
+RANGE_TOOL_IDS = [f"{tool}-history" if args else tool for tool, args, _ in RANGE_TOOLS]
 AUTO_SYNCING_TOOLS = {
     "bosch_get_batteries": ("battery_tools", {"latest_only": False}),
     "bosch_battery_trends": ("analysis_tools", {}),

@@ -25,16 +25,18 @@ async def bosch_get_batteries(
     or earlier can also mean that Bosch did not say.
 
     Each sync captures a snapshot, building a time series of battery health.
-    Use latest_only=False with a date range to see history.
+    Give a start_date or an end_date to see history.
 
     Args:
         bike_id: Optional bike UUID to filter to one bike.
         start_date: Start date (YYYY-MM-DD, YYYY-MM, or Nd like "30d"). Default: 30 days before
             the end date or today, whichever is earlier.
         end_date: End date. Default: today.
-        latest_only: If True (default), return only the most recent snapshot per bike.
-            Set to False to return all snapshots in the date range.
+        latest_only: If True (default) and no date is given, return only the most recent
+            snapshot per bike. Set to False with no dates for the last 30 days.
     """
+    if start_date or end_date:
+        latest_only = False
     if not latest_only:
         start, end = parse_date(start_date, end_date, default_days=30)
     await anyio.to_thread.run_sync(lambda: auto_sync_if_stale("batteries"))

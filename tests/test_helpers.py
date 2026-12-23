@@ -135,9 +135,10 @@ class TestAnInvertedRange:
             "Use a start on or before that date."
         )
 
-    def test_a_start_after_today_with_no_end_names_today_as_what_it_is(self):
+    @pytest.mark.parametrize("no_end", [None, ""], ids=["none", "blank"])
+    def test_a_start_after_today_with_no_end_names_today_as_what_it_is(self, no_end):
         with pytest.raises(InvalidDateError) as exc_info:
-            parse_date("2999-01-01")
+            parse_date("2999-01-01", no_end)
         assert str(exc_info.value) == (
             f"Start date 2999-01-01 is after today ({date.today().isoformat()}). "
             "Use a start on or before that date."
