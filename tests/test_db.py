@@ -314,11 +314,18 @@ def test_get_last_sync_time_counts_settled_statuses(tmp_db, status, expect_settl
 
 
 def test_get_last_sync_time_picks_latest_row(tmp_db):
-    """Latest settled row wins even if an earlier ok exists."""
+    """A failure after a settled row unsettles the type, and a settled row after a failure
+    settles it. Another type's rows count for neither."""
     db.log_sync(tmp_db, "service", "ok", 1)
+    db.log_sync(tmp_db, "service", "auth_error", 0, "refused")
+    db.log_sync(tmp_db, "bikes", "ok", 1)
+    assert db.get_last_sync_time(tmp_db, "service") is None
     db.log_sync(tmp_db, "service", "unavailable", 0, "needs euda")
-    result = db.get_last_sync_time(tmp_db, "service")
-    assert result is not None  # the unavailable row still counts as "checked"
+    db.log_sync(tmp_db, "bikes", "error", 0, "boom")
+    stamp = tmp_db.execute(
+        "SELECT synced_at FROM sync_log WHERE status = 'unavailable'"
+    ).fetchone()[0]
+    assert db.get_last_sync_time(tmp_db, "service") == datetime.fromisoformat(stamp)
 
 
 def test_last_sync_note_returns_reason_when_not_ok(tmp_db):

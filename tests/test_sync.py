@@ -363,6 +363,28 @@ def test_auto_sync_retries_after_error_today(tmp_path, monkeypatch):
         mock_run.assert_called_once_with(["batteries"])
 
 
+async def test_a_read_after_signing_in_again_syncs_despite_a_good_sync_earlier_today(
+    tmp_path, monkeypatch
+):
+    """Otherwise it answers "run auth" for the rest of the day to a user who just did."""
+    from bosch_flow_mcp import api
+    from bosch_flow_mcp.tools.bike_tools import bosch_get_bikes
+
+    monkeypatch.setattr(sync_tools.db, "DB_PATH", tmp_path / "test.db")
+    get = "bosch_flow_mcp.tools.sync_tools.api.get"
+    with patch(get, side_effect=_mock_api_get):
+        assert run_sync(["bikes"])["bikes"]["status"] == "ok"
+    with patch(get, side_effect=api.BoschAuthError("refused")):
+        assert run_sync(["bikes"])["bikes"]["status"] == "auth_error"
+        assert json.loads(await bosch_get_bikes())["data_status"] == "auth_error"
+    with patch(get, side_effect=_mock_api_get) as signed_in:
+        data = json.loads(await bosch_get_bikes())
+        assert signed_in.call_count == 1
+        assert "note" not in data and "data_status" not in data
+        await bosch_get_bikes()
+        assert signed_in.call_count == 1
+
+
 def test_an_auth_failure_is_recorded_in_the_sync_log(tmp_path, monkeypatch):
     """An auth failure must leave a row behind.
 
@@ -554,8 +576,8 @@ class TestASyncLogRowThatCannotBeWritten:
     So a locked database at that point loses that row and not the data: the
     result still says what happened, and the remaining types still run. The log
     shows the type's previous outcome until a later row lands, and auto-sync
-    syncs the type again on the next read unless a settled row from earlier
-    today is already there.
+    syncs the type again on the next read unless that outcome is a settled one
+    from today.
     """
 
     def _sync(self, types, tmp_path, monkeypatch, is_euda=False, get=_mock_api_get):

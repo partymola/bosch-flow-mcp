@@ -304,22 +304,22 @@ _SETTLED_SYNC_STATUSES = ("ok", "unavailable", "empty")
 
 
 def get_last_sync_time(conn: sqlite3.Connection, data_type: str) -> datetime | None:
-    """Return timestamp of the most recent settled sync for a data type.
+    """Return the time of a data type's latest sync if it settled, or None.
 
-    Used only by auto_sync_if_stale to decide whether to re-sync. "Settled" covers
+    Used only by auto_sync_if_stale to decide whether to re-sync. The latest row decides,
+    as in last_sync_note, so a failure a read reports is one the next read retries, even
+    after a good sync earlier the same day. "Settled" covers
     ok/empty/unavailable so a permanently-unavailable type (e.g. service book under the
     one-bike-app client) is not re-synced on every read. Note: a user who registers a
     euda client mid-day must run an explicit bosch_sync to pick up the Data-Act-only
     types the same day (they refresh automatically the next day).
     """
-    placeholders = ",".join("?" for _ in _SETTLED_SYNC_STATUSES)
     row = conn.execute(
-        f"SELECT MAX(synced_at) AS t FROM sync_log "
-        f"WHERE data_type = ? AND status IN ({placeholders})",
-        (data_type, *_SETTLED_SYNC_STATUSES),
+        "SELECT synced_at, status FROM sync_log WHERE data_type = ? ORDER BY id DESC LIMIT 1",
+        (data_type,),
     ).fetchone()
-    if row and row["t"]:
-        return datetime.fromisoformat(row["t"])
+    if row and row["status"] in _SETTLED_SYNC_STATUSES:
+        return datetime.fromisoformat(row["synced_at"])
     return None
 
 
