@@ -7,18 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
+Battery answers are more complete, and answers from saved data now tell you when that data may be old. Syncing also copes better when Bosch has trouble with one of your bikes. The change you are most likely to notice is in battery trends, where the charge cycle counts may go up.
 
-- When a client connects, the server now tells it which version it is.
-- The tools that answer from the cache now say when the last sync failed, why, and when one last worked. They kept returning the old data without a word, so a sign-in that had stopped working could go unnoticed. They tell you to run `bosch-flow-mcp auth` only when Bosch has refused your sign-in. They also name any bike the last sync had to skip.
-- A battery whose charging state Bosch does not report now shows it as unknown (`null`). It showed as not charging. Readings already saved stay as they are.
-- A live reading that times out, loses its connection or gets an answer that is not JSON now says so. It said `Unexpected error`, with nothing about the cause.
-- `bosch_get_batteries` given a start or an end date returns the history for those dates. It ignored them, and any mistake in them, and returned the latest reading unless `latest_only=False` was sent too.
-- `bosch_battery_trends` counts the charge cycles between the last reading of one period and the first of the next, in the later period. They were left out, so the periods added up to less than the battery's own total. A period with a single reading now has a count too, once there is an earlier reading to count from.
-- A bike for which Bosch reports no batteries or components no longer stops your other bikes from syncing.
-- `bosch_get_soc` returns the live reading even when the cache is busy and cannot save it. A battery sync no longer keeps the cache busy while it waits for Bosch.
-- One bike Bosch refuses access to, such as one no longer on your account, does not stop the others from syncing. It failed batteries, components, service records and software updates for every bike. It is now skipped, and the sync result names it. Everything already saved for it is kept.
-- `bosch_get_batteries` with no dates lists only the batteries each bike had at its last successful sync. A battery you had replaced stayed in the list as if it were still on the bike. Its history is kept, and shows when you give dates.
+### When you ask about your battery
+
+- **Fuller trends:**
+  - Charge cycles between the last reading of one week, month or quarter and the first of the next now count, in the later one.
+  - A period with a single reading gets a count too, once there is an earlier reading to count from.
+- **History by date:**
+  - Give `bosch_get_batteries` a start or an end date and you get the readings for those dates. You no longer have to add `latest_only=False`.
+- **The batteries on your bike now:**
+  - With no dates, you see the batteries each bike had at its last successful sync. One you have replaced drops off the list, and its history still shows when you give dates.
+  - If Bosch lists no battery at all for a bike, the last one it listed still shows.
+- **Charging or not:**
+  - When Bosch does not say whether a battery is charging, you see unknown (`null`). A `0` saved by 0.11.1 or earlier meant either not charging or unknown.
+- **Live charge, for bikes with a ConnectModule:**
+  - `bosch_get_soc` gives you the reading even when the cache is too busy to save it.
+  - If the connection drops or Bosch's answer makes no sense, it tells you which.
+
+### When a sync does not go to plan
+
+- **You can tell when data is old:**
+  - If the last sync failed, the answer says why, and when a sync last worked. With nothing saved to show, you get the reason alone.
+  - You are asked to run `bosch-flow-mcp auth` only when Bosch has refused your sign-in. Once you have, your next question syncs again.
+- **One bike does not hold up the others:**
+  - A bike Bosch refuses access to, such as one no longer on your account, is skipped and named. Everything saved for it stays.
+  - Your other bikes also sync as normal when Bosch lists no batteries or components for one of them.
+
+### For developers
+
+- The server reports its version when a client connects.
+- Answers from the cache can carry `data_status`, `note` and `last_good_sync` beside their data. `bosch_sync` can return `ok` with the code `bikes_refused` and a message.
+- Every tool that takes dates reads an empty string as no date.
 
 ## [0.11.1] - 2026-12-06
 
