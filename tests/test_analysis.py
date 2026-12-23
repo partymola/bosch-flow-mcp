@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.conftest import FAKE_BATTERY_ID, FAKE_BIKE_ID
+from tests.conftest import FAKE_BATTERY_ID, FAKE_BIKE_ID, FAKE_BIKE_ID_2
 
 
 @pytest.fixture(autouse=True)
@@ -77,14 +77,140 @@ async def test_battery_trends_shows_cycle_growth():
             assert trend["charge_cycles_added"] >= 0
 
 
-async def test_battery_trends_filtered_by_bike():
+async def _cycles_added(snapshots, **args):
+    """(battery, period, cycles added), from only these (bike, battery, day, cycles)."""
+    from bosch_flow_mcp import db
     from bosch_flow_mcp.tools.analysis_tools import bosch_battery_trends
 
-    result = await bosch_battery_trends(bike_id=FAKE_BIKE_ID)
-    data = json.loads(result)
+    conn = db.get_db()
+    conn.execute("DELETE FROM batteries")
+    for bike, battery, day, cycles in snapshots:
+        reading = {"battery_id": battery, "numberOfFullChargeCycles": {"total": cycles}}
+        db.save_battery_snapshot(conn, bike, reading, f"{day}T08:00:00+00:00")
+    conn.commit()
+    conn.close()
+    data = json.loads(await bosch_battery_trends(**args))
+    return [(t["battery_id"], t["period"], t["charge_cycles_added"]) for t in data["trends"]]
+
+
+async def test_cycles_between_periods_are_counted_in_the_period_they_are_first_seen():
+    days = [("2026-01-01", 10), ("2026-01-20", 12), ("2026-02-10", 20), ("2026-02-25", 21)]
+    snapshots = [("A", "b", day, cycles) for day, cycles in [*days, ("2026-04-15", 40)]]
+    assert await _cycles_added(snapshots) == [
+        ("b", "2026-01", 2),
+        ("b", "2026-02", 9),
+        ("b", "2026-04", 19),
+    ]
+
+
+async def test_a_first_period_with_one_reading_has_nothing_to_count_from():
+    assert await _cycles_added([("A", "b", "2026-01-01", 10)]) == [("b", "2026-01", None)]
+
+
+@pytest.mark.parametrize(
+    "start,added", [("2026-02-01", 9), ("2026-02-15", 3)], ids=["period", "mid-period"]
+)
+async def test_the_first_period_of_a_range_counts_from_the_reading_before_it(start, added):
+    snapshots = [
+        ("A", "b", "2026-01-20", 12),
+        ("A", "b", "2026-02-10", 18),
+        ("A", "b", "2026-02-25", 21),
+    ]
+    assert await _cycles_added(snapshots, start_date=start) == [("b", "2026-02", added)]
+
+
+async def test_readings_before_the_range_are_not_reported_as_part_of_it():
+    from bosch_flow_mcp.tools.analysis_tools import bosch_battery_trends
+
+    data = json.loads(await bosch_battery_trends(start_date="2026-04-02"))
+    assert data["data_points"] == 1
+    assert [(t["snapshots"], t["charge_cycles_start"]) for t in data["trends"]] == [(1, 15)]
+
+
+async def test_cycles_are_counted_from_the_same_battery_on_the_same_bike():
+    snapshots = [
+        ("A", "b1", "2026-01-01", 10),
+        ("A", "b2", "2026-01-01", 100),
+        ("B", "b1", "2026-01-01", 50),
+        ("A", "b1", "2026-02-01", 13),
+        ("A", "b2", "2026-02-01", 101),
+        ("B", "b1", "2026-02-01", 57),
+    ]
+    added = await _cycles_added(snapshots, start_date="2026-02")
+    assert added == [("b1", "2026-02", 3), ("b2", "2026-02", 1), ("b1", "2026-02", 7)]
+
+
+async def test_a_reading_with_no_cycle_count_does_not_stand_in_for_the_one_before_it():
+    snapshots = [
+        ("A", "b", "2026-01-01", 10),
+        ("A", "b", "2026-02-01", None),
+        ("A", "b", "2026-03-01", 14),
+    ]
+    assert await _cycles_added(snapshots) == [
+        ("b", "2026-01", None),
+        ("b", "2026-02", None),
+        ("b", "2026-03", 4),
+    ]
+    assert await _cycles_added(snapshots, start_date="2026-03") == [("b", "2026-03", 4)]
+
+
+async def test_a_period_with_no_cycles_ridden_counts_none_rather_than_unknown():
+    snapshots = [("A", "b", "2026-01-01", 10), ("A", "b", "2026-02-01", 10)]
+    assert await _cycles_added(snapshots) == [("b", "2026-01", None), ("b", "2026-02", 0)]
+
+
+async def test_the_next_period_counts_from_the_last_reading_and_not_the_highest():
+    snapshots = [
+        ("A", "b", "2026-01-01", 100),
+        ("A", "b", "2026-01-20", 2),
+        ("A", "b", "2026-02-01", 6),
+    ]
+    assert (await _cycles_added(snapshots))[1] == ("b", "2026-02", 4)
+
+
+async def test_a_counter_that_went_back_is_counted_within_its_period():
+    """Counted from the reading before, it would come out negative."""
+    snapshots = [
+        ("A", "b", "2026-01-01", 100),
+        ("A", "b", "2026-02-01", 0),
+        ("A", "b", "2026-02-20", 3),
+        ("A", "b", "2026-03-20", 5),
+    ]
+    assert await _cycles_added(snapshots) == [
+        ("b", "2026-01", None),
+        ("b", "2026-02", 3),
+        ("b", "2026-03", 2),
+    ]
+
+
+async def test_a_counter_that_restarted_and_passed_the_old_count_is_counted_within_its_period():
+    """Counted from the reading before, only the 20 past it would show."""
+    snapshots = [
+        ("A", "b", "2026-01-01", 100),
+        ("A", "b", "2026-02-01", 0),
+        ("A", "b", "2026-02-20", 120),
+    ]
+    assert (await _cycles_added(snapshots))[1] == ("b", "2026-02", 120)
+
+
+async def test_battery_trends_filtered_by_bike():
+    from bosch_flow_mcp import db
+    from bosch_flow_mcp.tools.analysis_tools import bosch_battery_trends
+
+    conn = db.get_db()
+    db.save_battery_snapshot(
+        conn, FAKE_BIKE_ID_2, {"battery_id": FAKE_BATTERY_ID}, "2026-03-15T08:00:00+00:00"
+    )
+    conn.commit()
+    conn.close()
+
+    data = json.loads(await bosch_battery_trends(bike_id=FAKE_BIKE_ID))
     assert data["bike_id"] == FAKE_BIKE_ID
-    for t in data["trends"]:
-        assert t["bike_id"] == FAKE_BIKE_ID
+    assert data["data_points"] == 6
+    assert {t["bike_id"] for t in data["trends"]} == {FAKE_BIKE_ID}
+    data = json.loads(await bosch_battery_trends())
+    assert data["data_points"] == 7
+    assert {t["bike_id"] for t in data["trends"]} == {FAKE_BIKE_ID, FAKE_BIKE_ID_2}
 
 
 async def test_battery_trends_include_the_end_date():
