@@ -18,6 +18,8 @@ from bosch_flow_mcp import db
 from bosch_flow_mcp.config import (
     BES3_BIKES,
     BES3_REGISTRATIONS,
+    BES3_SERVICE_RECORDS,
+    BES3_SW_UPDATES,
     DATA_ACT_API_BASE,
     MOBILE_API_BASE,
     MOBILE_BIKE_PROFILE_LIST,
@@ -1233,10 +1235,10 @@ def _battery(serial):
 
 
 def _profiles(answers):
-    """An api.get serving each bike's profile, or raising it if it is an exception."""
+    """An api.get serving the answer of the bike a path names, or raising it if an exception."""
 
     def _get(path, base=MOBILE_API_BASE, retries=3):
-        answer = answers[path.rsplit("/", 1)[1]]
+        answer = next(answers[bike] for bike in answers if bike in path)
         if isinstance(answer, Exception):
             raise answer
         return copy.deepcopy(answer)
@@ -1254,7 +1256,7 @@ def _seed_bikes(db_path, *bike_ids):
 
 def _stored(db_path, table, column="serial_number"):
     conn = db.get_db(db_path)
-    rows = conn.execute(f"SELECT bike_id, {column} FROM {table} ORDER BY id").fetchall()
+    rows = conn.execute(f"SELECT bike_id, {column} FROM {table} ORDER BY rowid").fetchall()
     conn.close()
     return [tuple(row) for row in rows]
 
@@ -1274,6 +1276,149 @@ def test_a_null_in_one_bikes_profile_does_not_stop_the_other_bikes(
 
     assert results == {"batteries": {"status": "ok", "records": 1}}
     assert _stored(routed_db, "batteries", "battery_id") == [("bike-2", "P_S2")]
+
+
+REFUSED = sync_tools.api.BoschForbiddenError("Forbidden (403) for /secret/path")
+# The types a sign-in asks for one bike at a time.
+PROFILE_SYNCS = [
+    ("one-bike-app", "batteries"),
+    ("one-bike-app", "components"),
+    ("euda-test", "batteries"),
+]
+PER_BIKE_SYNCS = [*PROFILE_SYNCS, ("euda-test", "service"), ("euda-test", "software_updates")]
+
+
+@pytest.mark.parametrize("client,dtype", PROFILE_SYNCS)
+@pytest.mark.parametrize("sold,kept", [("bike-1", "bike-2"), ("bike-2", "bike-1")])
+def test_a_bike_bosch_refuses_is_skipped_and_reported(
+    token_as, routed_db, client, dtype, sold, kept
+):
+    """As one no longer on the account is, while it stays in the cache."""
+    token_as(client)
+    _seed_bikes(routed_db, "bike-1", "bike-2")
+    held = {bike: {"batteries": [_battery(f"OLD-{bike}")]} for bike in ("bike-1", "bike-2")}
+    with patch("bosch_flow_mcp.tools.sync_tools.api.get", side_effect=_profiles(held)):
+        sync_tools.run_sync([dtype])
+    now = {sold: REFUSED, kept: {"batteries": [_battery("NEW")]}}
+    with patch("bosch_flow_mcp.tools.sync_tools.api.get", side_effect=_profiles(now)):
+        results = sync_tools.run_sync([dtype])
+
+    message = sync_tools.BIKES_REFUSED_MSG.format(sold)
+    assert results == {
+        dtype: {"status": "ok", "records": 1, "code": "bikes_refused", "message": message}
+    }
+    assert sold in message and kept not in message
+    assert _sync_rows(routed_db)[-1] == (dtype, "ok", message)
+    column = "battery_id" if dtype == "batteries" else "part_number || '_' || serial_number"
+    rows = _stored(routed_db, dtype, column)
+    assert [held for bike, held in rows if bike == sold] == [f"P_OLD-{sold}"]
+    assert (kept, "P_NEW") in rows
+    assert [bike for bike, _ in _stored(routed_db, "bikes", "name")] == ["bike-1", "bike-2"]
+
+
+@pytest.mark.parametrize(
+    "dtype,table", [("service", "service_records"), ("software_updates", "software_updates")]
+)
+def test_a_refused_bike_does_not_stop_the_records_of_the_next(token_as, routed_db, dtype, table):
+    token_as("euda-test")
+    _seed_bikes(routed_db, "bike-1", "bike-2")
+    mock = _profiles({"bike-1": REFUSED, "bike-2": [{"id": "R", "component": "battery"}]})
+    with patch("bosch_flow_mcp.tools.sync_tools.api.get", side_effect=mock):
+        results = sync_tools.run_sync([dtype])
+
+    message = sync_tools.BIKES_REFUSED_MSG.format("bike-1")
+    assert results == {
+        dtype: {"status": "ok", "records": 1, "code": "bikes_refused", "message": message}
+    }
+    assert [bike for bike, _ in _stored(routed_db, table, "raw_json")] == ["bike-2"]
+
+
+@pytest.mark.parametrize("client,dtype", PER_BIKE_SYNCS)
+@pytest.mark.parametrize("bikes", [["bike-1"], ["bike-1", "bike-2"]], ids=["one", "two"])
+def test_a_sign_in_refused_for_every_bike_is_a_failure(token_as, routed_db, client, dtype, bikes):
+    token_as(client)
+    _seed_bikes(routed_db, *bikes)
+    mock = _profiles(dict.fromkeys(bikes, REFUSED))
+    with patch("bosch_flow_mcp.tools.sync_tools.api.get", side_effect=mock):
+        results = sync_tools.run_sync([dtype])
+
+    assert results == {dtype: FAILED_RESULTS[403][0]}
+    assert _last_sync_time(routed_db, dtype) is None
+
+
+@pytest.mark.parametrize("client,dtype", PER_BIKE_SYNCS)
+def test_a_refused_bike_beside_one_that_answers_nothing_is_not_every_bike(
+    token_as, routed_db, client, dtype
+):
+    token_as(client)
+    _seed_bikes(routed_db, "bike-1", "bike-2")
+    mock = _profiles({"bike-1": None, "bike-2": REFUSED})
+    with patch("bosch_flow_mcp.tools.sync_tools.api.get", side_effect=mock):
+        results = sync_tools.run_sync([dtype])
+
+    assert (results[dtype]["status"], results[dtype]["code"]) == ("ok", "bikes_refused")
+
+
+@pytest.mark.parametrize("client,dtype", PER_BIKE_SYNCS)
+@pytest.mark.parametrize(
+    "status,failure",
+    [
+        (500, sync_tools.api.BoschAPIError("x")),
+        (429, sync_tools.api.BoschRateLimitError("x")),
+        (401, sync_tools.api.BoschAuthError("x")),
+    ],
+    ids=["500", "429", "401"],
+)
+def test_a_bike_that_fails_any_other_way_still_fails_the_type(
+    token_as, routed_db, client, dtype, status, failure
+):
+    """None of those says the bike itself is out of reach, so the next read tries again."""
+    token_as(client)
+    _seed_bikes(routed_db, "bike-1", "bike-2")
+    mock = _profiles({"bike-1": failure, "bike-2": {"batteries": []}})
+    with patch("bosch_flow_mcp.tools.sync_tools.api.get", side_effect=mock):
+        results = sync_tools.run_sync([dtype])
+
+    assert results == {dtype: FAILED_RESULTS[status][0]}
+    assert _last_sync_time(routed_db, dtype) is None
+
+
+def test_the_data_act_types_ask_for_one_bikes_records_and_a_full_page_of_updates(
+    token_as, routed_db
+):
+    token_as("euda-test")
+    _seed_bikes(routed_db, "bike-1", "bike-2")
+    record = []
+    with patch("bosch_flow_mcp.tools.sync_tools.api.get", side_effect=make_api_mock(record)):
+        sync_tools.run_sync(["service", "software_updates"])
+
+    assert record == [
+        (path.format(bike), DATA_ACT_API_BASE)
+        for path in (
+            BES3_SERVICE_RECORDS + "?bikeId={}",
+            BES3_SW_UPDATES + "?bikeId={}&limit=100&offset=0",
+        )
+        for bike in ("bike-1", "bike-2")
+    ]
+
+
+def test_a_refused_bike_is_reported_only_for_the_type_it_was_refused_in(token_as, routed_db):
+    token_as("one-bike-app")
+    _seed_bikes(routed_db, "bike-1", "bike-2")
+    refused_once = iter([REFUSED])
+    good = {"batteries": [_battery("S")]}
+
+    def get(path, base=MOBILE_API_BASE, retries=3):
+        failure = next(refused_once, None)
+        if failure:
+            raise failure
+        return copy.deepcopy(good)
+
+    with patch("bosch_flow_mcp.tools.sync_tools.api.get", side_effect=get):
+        results = sync_tools.run_sync(["batteries", "components"])
+
+    assert results["batteries"]["code"] == "bikes_refused"
+    assert results["components"] == {"status": "ok", "records": 2}
 
 
 @pytest.mark.parametrize("dtype", ["batteries", "components"])

@@ -100,7 +100,7 @@ def main() -> None:
                 records = result.get("records", 0)
                 msg = result.get("message", "")
                 if status == "ok":
-                    print(f"  {dtype}: {records} records")
+                    print(f"  {dtype}: {records} records" + (f" - {msg}" if msg else ""))
                 else:
                     print(f"  {dtype}: {status} - {msg}")
 

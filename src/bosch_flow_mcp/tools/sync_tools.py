@@ -15,6 +15,7 @@ from ..config import (
     BES3_SERVICE_RECORDS,
     BES3_SW_UPDATES,
     DATA_ACT_API_BASE,
+    MOBILE_API_BASE,
     MOBILE_BIKE_PROFILE_LIST,
     MOBILE_BIKE_PROFILE_V2,
 )
@@ -44,6 +45,11 @@ EUDA_EMPTY_MSG = (
 AUTH_FAILED_MSG = "Bosch rejected the stored credentials. Run: bosch-flow-mcp auth"
 RATE_LIMITED_MSG = "Bosch is rate limiting this client. It resumes on the next sync."
 API_FAILED_MSG = "Bosch could not answer this request."
+# The ids are read from the cache, not from the exception, and the tools return them anyway.
+BIKES_REFUSED_MSG = (
+    "Skipped bikes Bosch refused access to (403): {}. "
+    "Any data shown for them is from an earlier sync."
+)
 
 
 # ---------------------------------------------------------------------------
@@ -101,7 +107,7 @@ def _bikes_in(response) -> list | None:
     return readable
 
 
-def _sync_bikes(conn, is_euda: bool) -> int:
+def _sync_bikes(conn, is_euda: bool, refused: list[str] | None = None) -> int:
     """Fetch all bikes from the API matching the active client.
 
     euda token -> Data Act API; one-bike-app token -> mobile app API. The two are
@@ -142,25 +148,43 @@ def _sync_bikes(conn, is_euda: bool) -> int:
     return count
 
 
-def _sync_batteries(conn, is_euda: bool) -> int:
-    """Snapshot current battery state for all bikes, routed by the active client."""
+def _ask_per_bike(conn, path: str, base: str, refused: list[str]):
+    """Yield (bike_id, answer) for each cached bike, with its id put into `path`.
+
+    A bike Bosch answers 403 for, as one no longer on the account, is added to
+    `refused` and skipped. A 403 for every bike is the sign-in's, so it is raised.
+    """
     bike_rows = db.query_bikes(conn)
-    if not bike_rows:
+    for bike_row in bike_rows:
+        bike_id = bike_row["bike_id"]
+        try:
+            response = api.get(path.format(bike_id=bike_id), base=base)
+        except api.BoschForbiddenError:
+            refused.append(bike_id)
+            if len(refused) == len(bike_rows):
+                raise
+            continue
+        yield bike_id, response
+
+
+def _bike_profiles(conn, is_euda: bool, refused: list[str]):
+    """Yield (bike_id, profile answer) for each bike, routed by the active client."""
+    if not db.query_bikes(conn):
         # No bikes synced yet - try to fetch them first
         _sync_bikes(conn, is_euda)
-        bike_rows = db.query_bikes(conn)
+    if is_euda:
+        return _ask_per_bike(conn, BES3_BIKE, DATA_ACT_API_BASE, refused)
+    return _ask_per_bike(conn, MOBILE_BIKE_PROFILE_V2, MOBILE_API_BASE, refused)
 
+
+def _sync_batteries(conn, is_euda: bool, refused: list[str]) -> int:
+    """Snapshot current battery state for all bikes, routed by the active client."""
     now = datetime.now(timezone.utc).isoformat()
     fetched: list[tuple[str, dict]] = []
     # Saved only once every request is made, since the first save takes the write
     # lock. In a finally, so a later bike's failure keeps the bikes before it.
     try:
-        for bike_row in bike_rows:
-            bike_id = bike_row["bike_id"]
-            if is_euda:
-                response = api.get(BES3_BIKE.format(bike_id=bike_id), base=DATA_ACT_API_BASE)
-            else:
-                response = api.get(MOBILE_BIKE_PROFILE_V2.format(bike_id=bike_id))
+        for bike_id, response in _bike_profiles(conn, is_euda, refused):
             if not response:
                 continue
 
@@ -232,22 +256,17 @@ def _collect_components_euda() -> dict[str, list[tuple[str, dict]]]:
     return result
 
 
-def _collect_components_mobile(conn, is_euda: bool) -> dict[str, list[tuple[str, dict]]]:
+def _collect_components_mobile(
+    conn, is_euda: bool, refused: list[str]
+) -> dict[str, list[tuple[str, dict]]]:
     """Map bike_id -> [(component_type, raw)] from each bike's mobile /v2 profile.
 
     The mobile bike profile carries every component inline (batteries, drive unit,
     ConnectModule, head unit, remote, ABS) with part/serial/firmware - so a standard
     app sign-in gets the same component data the Data Act registrations would.
     """
-    bike_rows = db.query_bikes(conn)
-    if not bike_rows:
-        _sync_bikes(conn, is_euda)
-        bike_rows = db.query_bikes(conn)
-
     result: dict[str, list[tuple[str, dict]]] = {}
-    for bike_row in bike_rows:
-        bike_id = bike_row["bike_id"]
-        response = api.get(MOBILE_BIKE_PROFILE_V2.format(bike_id=bike_id))
+    for bike_id, response in _bike_profiles(conn, is_euda, refused):
         if not isinstance(response, dict):
             continue
         attrs = response.get("attributes", response)
@@ -269,7 +288,7 @@ def _collect_components_mobile(conn, is_euda: bool) -> dict[str, list[tuple[str,
     return result
 
 
-def _sync_components(conn, is_euda: bool) -> int:
+def _sync_components(conn, is_euda: bool, refused: list[str]) -> int:
     """Sync component registrations, routed by the active client.
 
     Components are current-state: each bike's set is replaced (not accumulated) so a
@@ -278,7 +297,7 @@ def _sync_components(conn, is_euda: bool) -> int:
     if is_euda:
         bike_components = _collect_components_euda()
     else:
-        bike_components = _collect_components_mobile(conn, is_euda)
+        bike_components = _collect_components_mobile(conn, is_euda, refused)
 
     count = 0
     for bike_id, comps in bike_components.items():
@@ -293,13 +312,11 @@ def _sync_components(conn, is_euda: bool) -> int:
     return count
 
 
-def _sync_service(conn, is_euda: bool = True) -> int:
+def _sync_service(conn, is_euda: bool, refused: list[str]) -> int:
     """Fetch service book records for all bikes (Data Act only; euda-gated)."""
-    bike_rows = db.query_bikes(conn)
     count = 0
-    for bike_row in bike_rows:
-        bike_id = bike_row["bike_id"]
-        response = api.get(f"{BES3_SERVICE_RECORDS}?bikeId={bike_id}", base=DATA_ACT_API_BASE)
+    path = BES3_SERVICE_RECORDS + "?bikeId={bike_id}"
+    for bike_id, response in _ask_per_bike(conn, path, DATA_ACT_API_BASE, refused):
         if not response:
             continue
         records = response if isinstance(response, list) else response.get("serviceRecords", [])
@@ -312,15 +329,12 @@ def _sync_service(conn, is_euda: bool = True) -> int:
     return count
 
 
-def _sync_software_updates(conn, is_euda: bool = True) -> int:
+def _sync_software_updates(conn, is_euda: bool, refused: list[str]) -> int:
     """Fetch software update history for all bikes (Data Act only; euda-gated)."""
-    bike_rows = db.query_bikes(conn)
     count = 0
-    for bike_row in bike_rows:
-        bike_id = bike_row["bike_id"]
-        # Paginate: fetch up to 100 records
-        path = f"{BES3_SW_UPDATES}?bikeId={bike_id}&limit=100&offset=0"
-        response = api.get(path, base=DATA_ACT_API_BASE)
+    # Paginate: fetch up to 100 records
+    path = BES3_SW_UPDATES + "?bikeId={bike_id}&limit=100&offset=0"
+    for bike_id, response in _ask_per_bike(conn, path, DATA_ACT_API_BASE, refused):
         if not response:
             continue
         updates = (
@@ -371,12 +385,12 @@ def _tests_in(response) -> list[dict]:
     return [test for test in response if isinstance(test, dict)]
 
 
-def _sync_capacity(conn, is_euda: bool = True) -> int:
+def _sync_capacity(conn, is_euda: bool, refused: list[str]) -> int:
     """Fetch battery capacity tester data for all battery components (Data Act only)."""
     battery_comps = _battery_components(conn)
     if not battery_comps:
         # With none cached, 0 records would settle as ok even if the components failed.
-        _sync_components(conn, is_euda)
+        _sync_components(conn, is_euda, refused)
         battery_comps = _battery_components(conn)
 
     count = 0
@@ -460,8 +474,9 @@ def run_sync(data_types: list[str]) -> dict:
     Each request is routed by the active token's client (auth.token_is_euda): a euda
     token uses the EU Data Act API, the one-bike-app token uses the mobile app API.
     Per-type result: {"status", "records"} always, plus {"code", "message"} when not
-    "ok". Statuses: ok | empty (euda non-EU trap) | unavailable (Data-Act-only on the
-    app client) | error | auth_error | rate_limited - never a silent 0.
+    "ok", or when "ok" but a bike Bosch refused was skipped. Statuses: ok | empty
+    (euda non-EU trap) | unavailable (Data-Act-only on the app client) | error |
+    auth_error | rate_limited - never a silent 0.
     """
     results: dict[str, dict] = {}
     is_euda = auth.token_is_euda()
@@ -489,11 +504,12 @@ def run_sync(data_types: list[str]) -> dict:
                 }
                 continue
 
+            refused: list[str] = []
             try:
                 # These ask per bike, and would settle as ok with none even if the list failed.
                 if dtype in ("service", "software_updates") and not db.query_bikes(conn):
                     _sync_bikes(conn, is_euda)
-                count = sync_fn(conn, is_euda)
+                count = sync_fn(conn, is_euda, refused)
                 # A euda token with no bikes is the non-EU trap, whichever tool asked first.
                 euda_empty = count == 0 and is_euda and not db.query_bikes(conn)
                 # These do not need the list, so only now can it say why they found nothing.
@@ -541,8 +557,11 @@ def run_sync(data_types: list[str]) -> dict:
                 }
                 continue
 
-            _write_row(conn, dtype, "ok", count)
             results[dtype] = {"status": "ok", "records": count}
+            note = BIKES_REFUSED_MSG.format(", ".join(refused)) if refused else ""
+            if note:
+                results[dtype] |= {"code": "bikes_refused", "message": note}
+            _write_row(conn, dtype, "ok", count, note)
 
     return results
 
@@ -593,7 +612,8 @@ async def bosch_sync(data_types: str = "all") -> str:
             Comma-separated for multiple, e.g. "bikes,batteries". Default: "all".
 
     Returns a per-type summary: status (ok/empty/unavailable/error/auth_error/
-    rate_limited), record count, and a message explaining any non-ok result.
+    rate_limited), record count, and a message explaining any non-ok result or
+    naming any bike that was skipped.
     """
     types = [t.strip() for t in data_types.split(",")]
     if "all" in types:

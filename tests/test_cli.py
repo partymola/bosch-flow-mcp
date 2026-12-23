@@ -52,6 +52,16 @@ def test_cli_sync_ok_prints_record_count(capsys, monkeypatch):
     assert "2 records" in out
 
 
+def test_cli_sync_ok_prints_what_was_skipped(capsys, monkeypatch):
+    skipped = {"status": "ok", "records": 2, "code": "bikes_refused", "message": "Skipped one."}
+    fake = {"batteries": skipped, "components": {"status": "ok", "records": 3}}
+    monkeypatch.setattr("sys.argv", ["bosch-flow-mcp", "sync", "--types", "batteries,components"])
+    with patch("bosch_flow_mcp.tools.sync_tools.run_sync", return_value=fake):
+        cli.main()
+    out = capsys.readouterr().out
+    assert "  batteries: 2 records - Skipped one.\n  components: 3 records\n" in out
+
+
 def test_cli_sync_all_expands_to_all_types(capsys, monkeypatch):
     from bosch_flow_mcp.tools.sync_tools import _ALL_TYPES
 
