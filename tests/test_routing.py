@@ -345,7 +345,7 @@ def test_a_bike_list_that_will_not_parse_is_each_types_own_unsettled_failure(
 
     results = sync_tools.run_sync(sync_tools._ALL_TYPES)
 
-    expected = _error_result("unexpected JSONDecodeError")
+    expected = _error_result("BoschAPIError")
     assert results == dict.fromkeys(sync_tools._ALL_TYPES, expected)
     for dtype in sync_tools._ALL_TYPES:
         assert _last_sync_time(routed_db, dtype) is None

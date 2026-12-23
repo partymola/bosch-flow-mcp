@@ -1,6 +1,8 @@
 """Tests for the Bosch API HTTP client."""
 
 import json
+import traceback
+from http.client import BadStatusLine, IncompleteRead, InvalidURL
 from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError, URLError
 
@@ -14,6 +16,7 @@ from bosch_flow_mcp.api import (
     BoschForbiddenError,
     BoschRateLimitError,
 )
+from tests.test_token_replies import DEEP_BODY
 
 
 @pytest.fixture(autouse=True)
@@ -100,6 +103,60 @@ def test_get_network_error_raises():
     with patch("urllib.request.urlopen", side_effect=URLError("connection refused")):
         with pytest.raises(BoschAPIError, match="Network error"):
             api_module.get("/some/path")
+
+
+def _answering(read):
+    resp = _mock_urlopen({})
+    resp.read = MagicMock(side_effect=read) if isinstance(read, Exception) else lambda: read
+    return MagicMock(return_value=resp)
+
+
+SECRET = "serial=SN-SECRET"
+TRANSPORT_FAULTS = {
+    "timeout": TimeoutError(SECRET),
+    "reset": ConnectionResetError(104, SECRET),
+    "cut-short": IncompleteRead(SECRET.encode(), 100),
+    "not-http": BadStatusLine(SECRET),
+}
+
+
+@pytest.mark.parametrize("fault", TRANSPORT_FAULTS.values(), ids=TRANSPORT_FAULTS)
+@pytest.mark.parametrize("stage", ["connecting", "reading"])
+def test_a_transport_fault_is_a_network_error_in_fixed_text(fault, stage):
+    urlopen = MagicMock(side_effect=fault) if stage == "connecting" else _answering(fault)
+    with patch("urllib.request.urlopen", urlopen), pytest.raises(BoschAPIError) as caught:
+        api_module.get("/some/path")
+    assert type(caught.value) is BoschAPIError
+    assert str(caught.value) == "Network error. Check your connection."
+    assert SECRET not in "".join(traceback.format_exception(caught.value))
+    assert urlopen.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "body",
+    [b"<html>SN-SECRET</html>", b"\xff SN-SECRET", DEEP_BODY],
+    ids=["not-json", "not-utf-8", "too-deep"],
+)
+def test_a_body_that_cannot_be_read_is_an_api_error_in_fixed_text(body):
+    urlopen = _answering(body)
+    with patch("urllib.request.urlopen", urlopen), pytest.raises(BoschAPIError) as caught:
+        api_module.get("/some/path")
+    assert type(caught.value) is BoschAPIError
+    assert str(caught.value) == "Bosch's answer could not be read."
+    assert "SN-SECRET" not in "".join(traceback.format_exception(caught.value))
+    assert urlopen.call_count == 1
+
+
+def test_an_empty_body_is_an_empty_object():
+    with patch("urllib.request.urlopen", _answering(b" \n")):
+        assert api_module.get("/some/path") == {}
+
+
+def test_an_id_that_cannot_go_in_a_url_is_not_a_network_error():
+    """Advice to check the connection would hide that the argument is what is wrong."""
+    with patch("urllib.request.urlopen", side_effect=InvalidURL("control characters")):
+        with pytest.raises(InvalidURL):
+            api_module.get("/v1/My Bike")
 
 
 def test_get_500_raises_api_error():

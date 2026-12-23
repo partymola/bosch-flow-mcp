@@ -107,7 +107,7 @@ class TestABodyNestedTooDeeply:
         with patch("urllib.request.urlopen", lambda *a, **k: _answer(DEEP_BODY)):
             results = run_sync(["bikes", "service"])
         assert results["bikes"]["status"] == "error"
-        assert "RecursionError" in results["bikes"]["message"]
+        assert "(BoschAPIError)" in results["bikes"]["message"]
         assert results["service"]["status"] == "unavailable"
 
     async def test_a_live_read_answered_with_one_becomes_a_tool_result(self, monkeypatch):
@@ -116,7 +116,7 @@ class TestABodyNestedTooDeeply:
         monkeypatch.setattr(api, "refresh_token", lambda: "tok")
         with patch("urllib.request.urlopen", lambda *a, **k: _answer(DEEP_BODY)):
             result = json.loads(await bosch_get_activities())
-        assert result == {"error": "Unexpected error (RecursionError)."}
+        assert result == {"error": "Bosch's answer could not be read."}
 
 
 class TestOnlyWhatWasCheckedIsSaved:

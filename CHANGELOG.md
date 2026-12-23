@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - When a client connects, the server now tells it which version it is.
 - A battery whose charging state Bosch does not report now shows it as unknown (`null`). It showed as not charging. Readings already saved stay as they are.
+- A live reading that times out, loses its connection or gets an answer that is not JSON now says so. It said `Unexpected error`, with nothing about the cause.
 
 ## [0.11.1] - 2026-12-06
 

@@ -11,6 +11,7 @@ Each Keycloak client is accepted only by its own API host (a one-bike-app token
 client_id rather than calling both.
 """
 
+import http.client
 import json
 import logging
 import urllib.error
@@ -54,7 +55,7 @@ def get(path: str, base: str = MOBILE_API_BASE, retries: int = 3) -> dict | list
     - 401: retry, which reads the token file again
     - 429: raise BoschRateLimitError
     - 404: return None (resource not found / bike offline)
-    - Other errors: raise BoschAPIError
+    - Other errors, a failed connection and a body that is not JSON: raise BoschAPIError
 
     Returns the parsed JSON response body.
     """
@@ -83,8 +84,7 @@ def get(path: str, base: str = MOBILE_API_BASE, retries: int = 3) -> dict | list
 
         try:
             with urllib.request.urlopen(req, timeout=15) as resp:
-                body = resp.read().decode()
-                return json.loads(body) if body.strip() else {}
+                body = resp.read()
 
         except urllib.error.HTTPError as e:
             if e.code == 401:
@@ -112,7 +112,17 @@ def get(path: str, base: str = MOBILE_API_BASE, retries: int = 3) -> dict | list
 
             raise BoschAPIError(f"API error {e.code} for {path}")
 
-        except urllib.error.URLError as e:
-            raise BoschAPIError("Network error. Check your connection.") from e
+        except http.client.InvalidURL:
+            # Raised before anything is sent: an id given to a tool is what is wrong.
+            raise
+        # `from None`: the text of some of these quotes the answer.
+        except (OSError, http.client.HTTPException):
+            raise BoschAPIError("Network error. Check your connection.") from None
+
+        try:
+            text = body.decode()
+            return json.loads(text) if text.strip() else {}
+        except (ValueError, RecursionError) as e:
+            raise BoschAPIError("Bosch's answer could not be read.") from e
 
     raise BoschAuthError("Authentication failed after retry. Run: bosch-flow-mcp auth")
