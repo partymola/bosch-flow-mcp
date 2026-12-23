@@ -1,5 +1,9 @@
 """Battery health, state-of-charge, and capacity test tools."""
 
+import contextlib
+import logging
+import sqlite3
+
 import anyio
 
 from .. import api, db
@@ -7,6 +11,8 @@ from ..config import MOBILE_STATE_OF_CHARGE
 from ..helpers import empty_data_note, format_response, parse_date, require_auth
 from ..mcp_instance import mcp
 from .sync_tools import auto_sync_if_stale
+
+logger = logging.getLogger(__name__)
 
 
 @mcp.tool(structured_output=False)
@@ -100,15 +106,21 @@ async def bosch_get_soc(bike_id: str) -> str:
             }
         )
 
-    # Save snapshot to DB for historical tracking
-    conn = db.get_db()
-    try:
-        db.save_soc_snapshot(conn, bike_id, soc)
-        conn.commit()
-    finally:
-        conn.close()
-
+    await anyio.to_thread.run_sync(lambda: _save_soc(bike_id, soc))
     return format_response(soc)
+
+
+def _save_soc(bike_id: str, soc: dict) -> None:
+    """Save a reading for historical tracking, if the cache can take it.
+
+    The caller asked for the reading, so a failed save does not cost it.
+    """
+    try:
+        with contextlib.closing(db.get_db()) as conn:
+            db.save_soc_snapshot(conn, bike_id, soc)
+            conn.commit()
+    except (sqlite3.Error, OSError) as e:
+        logger.warning("Could not save the state-of-charge reading (%s)", type(e).__name__)
 
 
 @mcp.tool(structured_output=False)

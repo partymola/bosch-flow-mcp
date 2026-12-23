@@ -1,6 +1,8 @@
 """Tests for MCP tool output formatting."""
 
 import json
+import sqlite3
+import threading
 from datetime import date, datetime, timedelta
 from unittest.mock import patch
 
@@ -561,6 +563,73 @@ async def test_soc_forbidden_is_graceful():
         data = json.loads(await battery_tools.bosch_get_soc(FAKE_BIKE_ID))
     assert "error" in data
     assert "one-bike-app" in data["hint"]
+
+
+SOC_READING = {"stateOfCharge": 50, "stateOfChargeLatestUpdate": "2026-04-08T08:00:00Z"}
+
+
+async def _live_soc():
+    from bosch_flow_mcp.tools import battery_tools
+
+    with patch("bosch_flow_mcp.tools.battery_tools.api.get", return_value=dict(SOC_READING)):
+        return json.loads(await battery_tools.bosch_get_soc(FAKE_BIKE_ID))
+
+
+async def test_a_live_reading_is_saved():
+    from bosch_flow_mcp import db
+
+    assert await _live_soc() == SOC_READING
+    conn = db.get_db()
+    rows = db.query_soc_snapshots(conn, FAKE_BIKE_ID, "2026-04-08", "2026-04-08")
+    conn.close()
+    assert [row["state_of_charge"] for row in rows] == [50]
+
+
+async def test_a_live_reading_is_returned_when_the_cache_is_locked(monkeypatch, caplog):
+    from bosch_flow_mcp import db
+
+    real_get_db = db.get_db
+    real_connect = sqlite3.connect
+    opened = []
+    saved_on = []
+
+    def impatient_get_db():
+        saved_on.append(threading.get_ident())
+        # The save has a thread of its own, and the check below runs in this one.
+        with patch.object(
+            sqlite3, "connect", lambda path: real_connect(path, check_same_thread=False)
+        ):
+            conn = real_get_db()
+        conn.execute("PRAGMA busy_timeout = 0")
+        opened.append(conn)
+        return conn
+
+    locker = real_get_db()
+    locker.execute("BEGIN IMMEDIATE")
+    monkeypatch.setattr(db, "get_db", impatient_get_db)
+    try:
+        assert await _live_soc() == SOC_READING
+    finally:
+        locker.close()
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        opened[0].execute("SELECT 1")
+    # On the event loop, the wait for the lock would stall every other call.
+    assert saved_on != [threading.get_ident()]
+    assert [record.getMessage() for record in caplog.records] == [
+        "Could not save the state-of-charge reading (OperationalError)"
+    ]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [sqlite3.OperationalError("database is locked"), PermissionError(13, "/srv/install")],
+    ids=["lock", "oserror"],
+)
+async def test_a_live_reading_is_returned_when_the_cache_cannot_be_opened(failure):
+    from bosch_flow_mcp import db
+
+    with patch.object(db, "get_db", side_effect=failure):
+        assert await _live_soc() == SOC_READING
 
 
 async def test_soc_none_keeps_offline_message():

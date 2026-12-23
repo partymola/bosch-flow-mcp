@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `bosch_get_batteries` given a start or an end date returns the history for those dates. It ignored them, and any mistake in them, and returned the latest reading unless `latest_only=False` was sent too.
 - `bosch_battery_trends` counts the charge cycles between the last reading of one period and the first of the next, in the later period. They were left out, so the periods added up to less than the battery's own total. A period with a single reading now has a count too, once there is an earlier reading to count from.
 - A bike for which Bosch reports no batteries or components no longer stops your other bikes from syncing.
+- `bosch_get_soc` returns the live reading even when the cache is busy and cannot save it. A battery sync no longer keeps the cache busy while it waits for Bosch.
 
 ## [0.11.1] - 2026-12-06
 

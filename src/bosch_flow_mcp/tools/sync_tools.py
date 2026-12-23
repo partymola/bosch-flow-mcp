@@ -150,36 +150,38 @@ def _sync_batteries(conn, is_euda: bool) -> int:
         _sync_bikes(conn, is_euda)
         bike_rows = db.query_bikes(conn)
 
-    count = 0
     now = datetime.now(timezone.utc).isoformat()
+    fetched: list[tuple[str, dict]] = []
+    # Saved only once every request is made, since the first save takes the write
+    # lock. In a finally, so a later bike's failure keeps the bikes before it.
+    try:
+        for bike_row in bike_rows:
+            bike_id = bike_row["bike_id"]
+            if is_euda:
+                response = api.get(BES3_BIKE.format(bike_id=bike_id), base=DATA_ACT_API_BASE)
+            else:
+                response = api.get(MOBILE_BIKE_PROFILE_V2.format(bike_id=bike_id))
+            if not response:
+                continue
 
-    for bike_row in bike_rows:
-        bike_id = bike_row["bike_id"]
-        if is_euda:
-            response = api.get(BES3_BIKE.format(bike_id=bike_id), base=DATA_ACT_API_BASE)
-        else:
-            response = api.get(MOBILE_BIKE_PROFILE_V2.format(bike_id=bike_id))
-        if not response:
-            continue
-
-        # Both APIs may use flat or nested attributes
-        attrs = response.get("attributes") or response
-        batteries = attrs.get("batteries") or []
-
-        for battery in batteries:
-            # Derive a stable battery_id from part/serial or product name
-            serial = battery.get("serialNumber") or ""
-            part = battery.get("partNumber") or ""
-            battery_id = (
-                f"{part}_{serial}" if (part or serial) else battery.get("productName", "battery")
-            )
-            battery["battery_id"] = battery_id
-
+            # Both APIs may use flat or nested attributes
+            attrs = response.get("attributes") or response
+            for battery in attrs.get("batteries") or []:
+                # Derive a stable battery_id from part/serial or product name
+                serial = battery.get("serialNumber") or ""
+                part = battery.get("partNumber") or ""
+                battery["battery_id"] = (
+                    f"{part}_{serial}"
+                    if (part or serial)
+                    else battery.get("productName", "battery")
+                )
+                fetched.append((bike_id, battery))
+    finally:
+        for bike_id, battery in fetched:
             db.save_battery_snapshot(conn, bike_id, battery, now)
-            count += 1
 
     conn.commit()
-    return count
+    return len(fetched)
 
 
 # Singleton component sections in the mobile bike profile (one object each, vs the

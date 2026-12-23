@@ -7,6 +7,7 @@ and the mock records every (path, base) so tests can assert which API was actual
 
 import copy
 import json
+import sqlite3
 import urllib.error
 import urllib.request
 from unittest.mock import MagicMock, patch
@@ -1273,6 +1274,32 @@ def test_a_null_in_one_bikes_profile_does_not_stop_the_other_bikes(
 
     assert results == {"batteries": {"status": "ok", "records": 1}}
     assert _stored(routed_db, "batteries", "battery_id") == [("bike-2", "P_S2")]
+
+
+@pytest.mark.parametrize("dtype", ["batteries", "components"])
+def test_the_cache_can_be_written_while_a_bikes_profile_is_fetched(token_as, routed_db, dtype):
+    """A held write lock makes a live reading wait, then go unsaved."""
+    token_as("one-bike-app")
+    _seed_bikes(routed_db, "bike-1", "bike-2")
+    serve = _profiles(
+        {"bike-1": {"batteries": [_battery("S1")]}, "bike-2": {"batteries": [_battery("S2")]}}
+    )
+    fetched = []
+
+    def get(path, base=MOBILE_API_BASE, retries=3):
+        other = sqlite3.connect(routed_db, timeout=0)
+        try:
+            other.execute("BEGIN IMMEDIATE")
+        finally:
+            other.close()
+        fetched.append(path)
+        return serve(path)
+
+    with patch("bosch_flow_mcp.tools.sync_tools.api.get", side_effect=get):
+        results = sync_tools.run_sync([dtype])
+
+    assert results == {dtype: {"status": "ok", "records": 2}}
+    assert len(fetched) == 2
 
 
 def test_a_registration_with_null_components_does_not_stop_the_others(token_as, routed_db):
