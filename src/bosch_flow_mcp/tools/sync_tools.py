@@ -163,8 +163,8 @@ def _sync_batteries(conn, is_euda: bool) -> int:
             continue
 
         # Both APIs may use flat or nested attributes
-        attrs = response.get("attributes", response)
-        batteries = attrs.get("batteries", [])
+        attrs = response.get("attributes") or response
+        batteries = attrs.get("batteries") or []
 
         for battery in batteries:
             # Derive a stable battery_id from part/serial or product name
@@ -216,7 +216,7 @@ def _collect_components_euda() -> dict[str, list[tuple[str, dict]]]:
         if not bike_id:
             continue
         comps = result.setdefault(bike_id, [])
-        for comp in reg.get("components", []):
+        for comp in reg.get("components") or []:
             if not isinstance(comp, dict):
                 continue
             component_type = (

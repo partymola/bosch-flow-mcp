@@ -5,6 +5,7 @@ fictional token file (token_as fixture); only api.get (the HTTP boundary) is moc
 and the mock records every (path, base) so tests can assert which API was actually hit.
 """
 
+import copy
 import json
 import urllib.error
 import urllib.request
@@ -1221,6 +1222,70 @@ def test_batteries_from_mobile_v2_multi(token_as, routed_db):
     with patch("bosch_flow_mcp.tools.sync_tools.api.get", side_effect=make_api_mock(record)):
         results = sync_tools.run_sync(["bikes", "batteries"])
     assert results["batteries"]["records"] == 2  # two batteries in the profile
+
+
+# --- One bike's answer does not stop the others ---
+
+
+def _battery(serial):
+    return {"partNumber": "P", "serialNumber": serial, "productName": "Test Battery"}
+
+
+def _profiles(answers):
+    """An api.get serving each bike's profile, or raising it if it is an exception."""
+
+    def _get(path, base=MOBILE_API_BASE, retries=3):
+        answer = answers[path.rsplit("/", 1)[1]]
+        if isinstance(answer, Exception):
+            raise answer
+        return copy.deepcopy(answer)
+
+    return _get
+
+
+def _seed_bikes(db_path, *bike_ids):
+    conn = db.get_db(db_path)
+    for bike_id in bike_ids:
+        db.save_bike(conn, bike_id, {"name": "Seeded"})
+    conn.commit()
+    conn.close()
+
+
+def _stored(db_path, table, column="serial_number"):
+    conn = db.get_db(db_path)
+    rows = conn.execute(f"SELECT bike_id, {column} FROM {table} ORDER BY id").fetchall()
+    conn.close()
+    return [tuple(row) for row in rows]
+
+
+@pytest.mark.parametrize("client", ["euda-test", "one-bike-app"])
+@pytest.mark.parametrize(
+    "holding_nothing", [{"batteries": None}, {"attributes": None}], ids=["batteries", "attributes"]
+)
+def test_a_null_in_one_bikes_profile_does_not_stop_the_other_bikes(
+    token_as, routed_db, client, holding_nothing
+):
+    token_as(client)
+    _seed_bikes(routed_db, "bike-1", "bike-2")
+    mock = _profiles({"bike-1": holding_nothing, "bike-2": {"batteries": [_battery("S2")]}})
+    with patch("bosch_flow_mcp.tools.sync_tools.api.get", side_effect=mock):
+        results = sync_tools.run_sync(["batteries"])
+
+    assert results == {"batteries": {"status": "ok", "records": 1}}
+    assert _stored(routed_db, "batteries", "battery_id") == [("bike-2", "P_S2")]
+
+
+def test_a_registration_with_null_components_does_not_stop_the_others(token_as, routed_db):
+    token_as("euda-test")
+    registrations = [
+        {"bikeId": "bike-1", "components": None},
+        {"bikeId": "bike-2", "components": [{"componentType": "battery", **_battery("S2")}]},
+    ]
+    with patch("bosch_flow_mcp.tools.sync_tools.api.get", return_value=registrations):
+        results = sync_tools.run_sync(["components"])
+
+    assert results == {"components": {"status": "ok", "records": 1}}
+    assert _stored(routed_db, "components") == [("bike-2", "S2")]
 
 
 # --- Status model robustness ---
