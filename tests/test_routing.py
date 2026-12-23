@@ -1447,6 +1447,36 @@ def test_the_cache_can_be_written_while_a_bikes_profile_is_fetched(token_as, rou
     assert len(fetched) == 2
 
 
+def test_a_bike_whose_batteries_cannot_all_be_read_keeps_its_last_known_ones(token_as, routed_db):
+    """Half of them saved would read as the bike's latest sync, and hide the other."""
+    token_as("one-bike-app")
+    _seed_bikes(routed_db, "bike-1", "bike-2")
+    both = {"batteries": [_battery("S1"), _battery("S2")]}
+    mock = _profiles({"bike-1": both, "bike-2": both})
+    with patch("bosch_flow_mcp.tools.sync_tools.api.get", side_effect=mock):
+        sync_tools.run_sync(["batteries"])
+    conn = db.get_db(routed_db)
+    conn.execute("UPDATE batteries SET captured_at = '2026-03-01'")
+    conn.commit()
+    conn.close()
+    mock = _profiles({"bike-1": both, "bike-2": {"batteries": [_battery("S1"), "unreadable"]}})
+    with patch("bosch_flow_mcp.tools.sync_tools.api.get", side_effect=mock):
+        results = sync_tools.run_sync(["batteries"])
+
+    assert results["batteries"]["status"] == "error"
+    conn = db.get_db(routed_db)
+    latest = db.query_battery_latest(conn, None)
+    conn.close()
+    assert [(row["bike_id"], row["battery_id"]) for row in latest] == [
+        ("bike-1", "P_S1"),
+        ("bike-1", "P_S2"),
+        ("bike-2", "P_S1"),
+        ("bike-2", "P_S2"),
+    ]
+    kept = [row["captured_at"] == "2026-03-01" for row in latest]
+    assert kept == [False, False, True, True]
+
+
 def test_a_registration_with_null_components_does_not_stop_the_others(token_as, routed_db):
     token_as("euda-test")
     registrations = [

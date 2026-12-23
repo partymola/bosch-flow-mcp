@@ -194,6 +194,39 @@ def test_query_battery_latest_returns_one_per_battery(populated_db):
     assert rows[0]["charge_cycles_total"] == 15
 
 
+@pytest.mark.parametrize("asked", [FAKE_BIKE_ID, None], ids=["one-bike", "any-bike"])
+@pytest.mark.parametrize(
+    "syncs,latest",
+    [
+        ([("2026-03-01", ["OLD"]), ("2026-03-02", ["NEW"])], ["NEW"]),
+        ([("2026-03-01", ["A", "B"]), ("2026-03-02", ["A", "B"])], ["A", "B"]),
+        ([("2026-03-01", ["A", "B"]), ("2026-03-02", ["B"])], ["B"]),
+        ([("2026-03-01", [None]), ("2026-03-02", [None])], [None]),
+    ],
+    ids=["replaced", "two-batteries", "one-of-two-removed", "no-battery-id"],
+)
+def test_the_latest_batteries_are_those_of_the_bikes_latest_sync(tmp_db, asked, syncs, latest):
+    for stamp, batteries in syncs:
+        for battery in batteries:
+            db.save_battery_snapshot(tmp_db, FAKE_BIKE_ID, {"battery_id": battery}, stamp)
+    rows = db.query_battery_latest(tmp_db, asked)
+    assert [row["battery_id"] for row in rows] == latest
+    assert {row["captured_at"] for row in rows} == {syncs[-1][0]}
+
+
+def test_a_bike_whose_sync_failed_keeps_its_last_known_batteries(tmp_db):
+    """Its latest sync is judged apart from the other bikes'."""
+    db.save_battery_snapshot(tmp_db, "bike-1", {"battery_id": "A"}, "2026-03-01")
+    db.save_battery_snapshot(tmp_db, "bike-2", {"battery_id": "B"}, "2026-03-01")
+    db.save_battery_snapshot(tmp_db, "bike-2", {"battery_id": "B"}, "2026-03-02")
+    rows = db.query_battery_latest(tmp_db, None)
+    assert [(r["bike_id"], r["captured_at"]) for r in rows] == [
+        ("bike-1", "2026-03-01"),
+        ("bike-2", "2026-03-02"),
+    ]
+    assert len(db.query_battery_latest(tmp_db, "bike-1")) == 1
+
+
 def test_query_service_records(populated_db):
     records = db.query_service_records(populated_db, FAKE_BIKE_ID, None, None)
     assert len(records) == 1

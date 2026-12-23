@@ -387,28 +387,14 @@ def query_batteries(
 
 
 def query_battery_latest(conn: sqlite3.Connection, bike_id: str | None) -> list[dict]:
-    """Return the most recent battery snapshot per bike."""
+    """Return the batteries of each bike's latest snapshot, which share its captured_at."""
+    sql = """SELECT * FROM batteries AS b WHERE captured_at =
+        (SELECT MAX(captured_at) FROM batteries WHERE bike_id = b.bike_id)"""
+    params = ()
     if bike_id:
-        rows = conn.execute(
-            """SELECT b.* FROM batteries b
-            INNER JOIN (
-                SELECT bike_id, battery_id, MAX(captured_at) AS latest
-                FROM batteries WHERE bike_id = ?
-                GROUP BY bike_id, battery_id
-            ) m ON b.bike_id = m.bike_id AND b.battery_id IS m.battery_id
-               AND b.captured_at = m.latest""",
-            (bike_id,),
-        ).fetchall()
-    else:
-        rows = conn.execute(
-            """SELECT b.* FROM batteries b
-            INNER JOIN (
-                SELECT bike_id, battery_id, MAX(captured_at) AS latest
-                FROM batteries GROUP BY bike_id, battery_id
-            ) m ON b.bike_id = m.bike_id AND b.battery_id IS m.battery_id
-               AND b.captured_at = m.latest
-            ORDER BY b.bike_id""",
-        ).fetchall()
+        sql += " AND bike_id = ?"
+        params = (bike_id,)
+    rows = conn.execute(sql + " ORDER BY bike_id, id", params).fetchall()
     return _rows_to_dicts(rows)
 
 

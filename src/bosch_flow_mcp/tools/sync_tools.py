@@ -190,7 +190,8 @@ def _sync_batteries(conn, is_euda: bool, refused: list[str]) -> int:
 
             # Both APIs may use flat or nested attributes
             attrs = response.get("attributes") or response
-            for battery in attrs.get("batteries") or []:
+            batteries = attrs.get("batteries") or []
+            for battery in batteries:
                 # Derive a stable battery_id from part/serial or product name
                 serial = battery.get("serialNumber") or ""
                 part = battery.get("partNumber") or ""
@@ -199,7 +200,8 @@ def _sync_batteries(conn, is_euda: bool, refused: list[str]) -> int:
                     if (part or serial)
                     else battery.get("productName", "battery")
                 )
-                fetched.append((bike_id, battery))
+            # Whole or not at all: a bike's latest rows are read as all its batteries.
+            fetched += [(bike_id, battery) for battery in batteries]
     finally:
         for bike_id, battery in fetched:
             db.save_battery_snapshot(conn, bike_id, battery, now)

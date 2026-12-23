@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A bike for which Bosch reports no batteries or components no longer stops your other bikes from syncing.
 - `bosch_get_soc` returns the live reading even when the cache is busy and cannot save it. A battery sync no longer keeps the cache busy while it waits for Bosch.
 - One bike Bosch refuses access to, such as one no longer on your account, does not stop the others from syncing. It failed batteries, components, service records and software updates for every bike. It is now skipped, and the sync result names it. Everything already saved for it is kept.
+- `bosch_get_batteries` with no dates lists only the batteries each bike had at its last successful sync. A battery you had replaced stayed in the list as if it were still on the bike. Its history is kept, and shows when you give dates.
 
 ## [0.11.1] - 2026-12-06
 
