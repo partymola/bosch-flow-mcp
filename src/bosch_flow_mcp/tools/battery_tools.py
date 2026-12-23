@@ -21,6 +21,8 @@ async def bosch_get_batteries(
 
     Returns charge level, remaining energy, total capacity, charge cycles
     (total / on-bike / off-bike), lifetime energy delivered, and software version.
+    is_charging is 1 or 0, or null when Bosch did not say. A 0 saved by release 0.11.1
+    or earlier can also mean that Bosch did not say.
 
     Each sync captures a snapshot, building a time series of battery health.
     Use latest_only=False with a date range to see history.
@@ -55,7 +57,8 @@ async def bosch_get_soc(bike_id: str) -> str:
     """Get live state-of-charge from the Bosch ConnectModule.
 
     Returns real-time battery percentage, charging status, remaining energy,
-    and reachable range per assist mode (eco/tour/sport/turbo).
+    and reachable range per assist mode (eco/tour/sport/turbo). A chargingActive or
+    chargerConnected that is null or missing is unknown, not false.
 
     Requires a ConnectModule on the bike. Data is only available when the
     bike is powered on, charging, or recently active.

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - When a client connects, the server now tells it which version it is.
+- A battery whose charging state Bosch does not report now shows it as unknown (`null`). It showed as not charging. Readings already saved stay as they are.
 
 ## [0.11.1] - 2026-12-06
 

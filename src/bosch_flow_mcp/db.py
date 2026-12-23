@@ -146,6 +146,10 @@ def save_bike(conn: sqlite3.Connection, bike_id: str, row: dict) -> None:
     )
 
 
+def _flag(value) -> int | None:
+    return None if value is None else int(bool(value))
+
+
 def save_battery_snapshot(
     conn: sqlite3.Connection, bike_id: str, battery: dict, captured_at: str
 ) -> None:
@@ -162,7 +166,7 @@ def save_battery_snapshot(
             battery.get("batteryLevel"),
             battery.get("remainingEnergy"),
             battery.get("totalEnergy"),
-            1 if battery.get("isCharging") else 0,
+            _flag(battery.get("isCharging")),
             cycles.get("total"),
             cycles.get("onBike"),
             cycles.get("offBike"),
@@ -266,8 +270,8 @@ def save_soc_snapshot(conn: sqlite3.Connection, bike_id: str, soc: dict) -> None
         (
             bike_id,
             soc.get("stateOfCharge"),
-            1 if soc.get("chargingActive") else 0,
-            1 if soc.get("chargerConnected") else 0,
+            _flag(soc.get("chargingActive")),
+            _flag(soc.get("chargerConnected")),
             soc.get("remainingEnergyForRider"),
             soc.get("odometer"),
             json.dumps(reachable) if reachable is not None else None,

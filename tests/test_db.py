@@ -89,6 +89,42 @@ def test_save_battery_snapshot(tmp_db):
     assert rows[0]["charge_cycles_total"] == 42
 
 
+@pytest.mark.parametrize(
+    "sent,stored",
+    [({}, None), ({"flag": None}, None), ({"flag": False}, 0), ({"flag": True}, 1)],
+    ids=["absent", "null", "false", "true"],
+)
+@pytest.mark.parametrize(
+    "save,table,key,column",
+    [
+        (
+            lambda conn, reading: db.save_battery_snapshot(conn, FAKE_BIKE_ID, reading, "2026"),
+            "batteries",
+            "isCharging",
+            "is_charging",
+        ),
+        (
+            lambda conn, reading: db.save_soc_snapshot(conn, FAKE_BIKE_ID, reading),
+            "soc_snapshots",
+            "chargingActive",
+            "charging_active",
+        ),
+        (
+            lambda conn, reading: db.save_soc_snapshot(conn, FAKE_BIKE_ID, reading),
+            "soc_snapshots",
+            "chargerConnected",
+            "charger_connected",
+        ),
+    ],
+    ids=["is_charging", "charging_active", "charger_connected"],
+)
+def test_a_charging_flag_bosch_did_not_send_is_stored_as_unknown(
+    tmp_db, save, table, key, column, sent, stored
+):
+    save(tmp_db, {key: value for value in sent.values()})
+    assert tmp_db.execute(f"SELECT {column} FROM {table}").fetchone()[0] is stored
+
+
 def test_save_battery_snapshot_ignore_duplicate(tmp_db):
     """Inserting same (bike_id, battery_id, captured_at) is silently ignored."""
     now = "2026-04-07T10:00:00+00:00"
