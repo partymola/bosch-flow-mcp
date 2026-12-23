@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.12.0] - 2026-12-23
 
 Battery answers are more complete, and answers from saved data now tell you when that data may be old. Syncing also copes better when Bosch has trouble with one of your bikes. The change you are most likely to notice is in battery trends, where the charge cycle counts may go up.
 
@@ -291,7 +291,7 @@ An installed server now keeps your sign-in and your cache in your home folder. A
 - Live state-of-charge via the ConnectModule mobile API.
 - Pre-commit hook (`scripts/check-no-data.sh`) blocking commit of databases, tokens, and other secrets.
 
-[Unreleased]: https://github.com/partymola/bosch-flow-mcp/compare/v0.11.1...HEAD
+[0.12.0]: https://github.com/partymola/bosch-flow-mcp/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/partymola/bosch-flow-mcp/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/partymola/bosch-flow-mcp/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/partymola/bosch-flow-mcp/compare/v0.9.2...v0.10.0
