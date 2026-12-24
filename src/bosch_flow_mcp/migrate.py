@@ -104,8 +104,8 @@ _LOCKS_UNSUPPORTED = {
 # update whose key holds a NULL compares its JSON too: their writers keep every
 # such row, so the key alone would fold different records into one. Bikes and
 # components are fetched again as they stand, and an old one could belong to a
-# bike no longer on the account, which makes whole sync types fail; `sync_log`
-# records only attempts.
+# bike no longer on the account, which Bosch refuses in every sync that asks
+# per bike; `sync_log` records only attempts.
 _MERGED = {
     "batteries": "m.bike_id IS o.bike_id AND m.battery_id IS o.battery_id "
     "AND m.captured_at IS o.captured_at",
