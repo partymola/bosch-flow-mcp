@@ -841,7 +841,7 @@ class TestASyncLogRowThatCannotBeWritten:
 class TestTheDispatchOrderSatisfiesItsDependencies:
     """A comment on the dispatch declares the order.
 
-    AGENTS.md also declares components before capacity.
+    docs/agents/sync.md also declares components before capacity.
 
     A dict literal is exactly the thing someone tidies alphabetically.
     Capacity reads part and serial numbers from the components table and

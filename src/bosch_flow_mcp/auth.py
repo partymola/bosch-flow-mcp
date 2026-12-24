@@ -100,8 +100,9 @@ class _CallbackServer(HTTPServer):
     reuse, which on Windows is what lets another process bind over this
     listener and take the code. Not asking is what closes that; the
     exclusive-use option is asked for as well. Why each half is there, and
-    what it costs, is in AGENTS.md. Pinned by TestTheCallbackPortIsNotShared,
-    which drives this method's Windows branch on a POSIX runner.
+    what it costs, is in docs/agents/auth.md. Pinned by
+    TestTheCallbackPortIsNotShared, which drives this method's Windows branch
+    on a POSIX runner.
     """
 
     allow_reuse_address = sys.platform != "win32"
@@ -248,7 +249,7 @@ def current_client_id() -> str:
     token exists yet (CLI sync before auth) or a legacy token lacks the field.
     Never returns None. Raises, deliberately, the OSError of checking whether
     the token file or the config exists, such as a config directory that cannot
-    be searched or a symlink loop. AGENTS.md says why.
+    be searched or a symlink loop. docs/agents/auth.md says why.
     """
     try:
         if path_exists(BOSCH_TOKENS_PATH):

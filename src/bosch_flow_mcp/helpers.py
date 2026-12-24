@@ -159,7 +159,8 @@ def _parse_single_date(date_str: str | None, default: date, today: date, is_end:
 def require_auth(func):
     """Gate every tool on the credentials existing, and on nothing escaping.
 
-    See AGENTS.md for which failures reach here and why the messages are fixed.
+    See docs/agents/tools.md for which failures reach here, and AGENTS.md for
+    why the messages are fixed.
     """
 
     @functools.wraps(func)
